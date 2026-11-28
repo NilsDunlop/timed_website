@@ -41,6 +41,7 @@ export type MaskOverlays = {
   /** Models offered for every source, default first; empty hides the panel. */
   models: readonly MaskModel[];
   model: MaskModel | null;
+  modelsLoading: boolean;
   /** The selected model's counts, by source key, at the displayed timepoint. */
   counts: ReadonlyMap<string, Loaded<MaskCounts>>;
   /** Ready outline images by source key, in drawing order. */
@@ -413,6 +414,10 @@ export function useMaskOverlays(
   return {
     models,
     model,
+    modelsLoading: listings.some(({ key }) => {
+      const catalogue = catalogues.get(key);
+      return catalogue == null || catalogue.status === "loading";
+    }),
     counts,
     overlays,
     outlinesLoading: outlineStates.some((state) => state == null || state.status === "loading"),
