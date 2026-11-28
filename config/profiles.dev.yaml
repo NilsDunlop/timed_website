@@ -42,6 +42,8 @@ profiles:
         default: true
         masks_root: /absolute/path/to/repo/test-data/timed-masks
         segmentation_root: /absolute/path/to/repo/test-data/timed-seg
+        features_root: /absolute/path/to/repo/test-data/timed-features
+        profiles_root: /absolute/path/to/repo/test-data/timed-profiles
       - id: idr0080
         title: Cell Health
         description: idr0080-like CRISPR Cell Painting fixture
@@ -68,6 +70,8 @@ profiles:
         default: true
         masks_root: ./test-data/timed-masks
         segmentation_root: ./test-data/timed-seg
+        features_root: ./test-data/timed-features
+        profiles_root: ./test-data/timed-profiles
       - id: idr0080
         title: Cell Health
         description: idr0080-like CRISPR Cell Painting fixture

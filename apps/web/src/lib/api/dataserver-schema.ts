@@ -107,6 +107,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/datasets/{dataset_id}/measurements/pick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Measurement Pick */
+        get: operations["measurement_pick_api_datasets__dataset_id__measurements_pick_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/datasets/{dataset_id}/measurements/well": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Measurement Well */
+        get: operations["measurement_well_api_datasets__dataset_id__measurements_well_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/datasets/{dataset_id}/metadata": {
         parameters: {
             query?: never;
@@ -355,7 +389,7 @@ export interface components {
          * @description A configured path this account can't read, or QC annotations it can't write.
          *
          *     ``path`` names only data roots, the metadata folder and collections, which
-         *     profiles already show; mask and QC folders stay unnamed. ``collection`` is
+         *     profiles already show; mask, measurement and QC folders stay unnamed. ``collection`` is
          *     the configured path of the collection the issue belongs to.
          */
         AccessIssue: {
@@ -365,7 +399,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "data_root" | "metadata" | "collection" | "masks" | "segmentation" | "qc_export" | "qc_annotations";
+            kind: "data_root" | "metadata" | "collection" | "masks" | "segmentation" | "features" | "profiles" | "qc_export" | "qc_annotations";
             /** Path */
             path?: string | null;
             /** Reason */
@@ -603,6 +637,20 @@ export interface components {
             /** Models */
             models: components["schemas"]["MaskModelSummary"][];
         };
+        /** @enum {string} */
+        MeasurementFeature: "Nuc_Intensity_Mean_DNA" | "Cell_Intensity_Mean_Actin";
+        /** MeasurementOutline */
+        MeasurementOutline: {
+            /** Bounds */
+            bounds: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Data Url */
+            data_url: string;
+        };
         /** MetadataDetailSummary */
         MetadataDetailSummary: {
             /** Label */
@@ -610,6 +658,18 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** ObjectMeasurementResponse */
+        ObjectMeasurementResponse: {
+            feature: components["schemas"]["MeasurementFeature"];
+            /** Label */
+            label: number | null;
+            outline: components["schemas"]["MeasurementOutline"] | null;
+            status: components["schemas"]["ObjectMeasurementStatus"];
+            /** Value */
+            value: number | null;
+        };
+        /** @enum {string} */
+        ObjectMeasurementStatus: "measured" | "unmatched" | "background" | "unavailable" | "incompatible_run" | "ambiguous";
         /** OmeZarrInfo */
         OmeZarrInfo: {
             /**
@@ -1059,6 +1119,45 @@ export interface components {
             /** Well Path */
             well_path: string;
         };
+        /** WellMeasurementResponse */
+        WellMeasurementResponse: {
+            /**
+             * Aggregation
+             * @constant
+             */
+            aggregation: "median";
+            /** Available */
+            available: boolean;
+            /** Can Pick */
+            can_pick: boolean;
+            feature: components["schemas"]["MeasurementFeature"];
+            /** N */
+            n: number | null;
+            /** Pick Model */
+            pick_model: string | null;
+            /**
+             * Population
+             * @constant
+             */
+            population: "all";
+            /**
+             * Scale
+             * @constant
+             */
+            scale: "raw_0_1";
+            /**
+             * Scope
+             * @constant
+             */
+            scope: "well";
+            status: components["schemas"]["WellMeasurementStatus"];
+            /** Value */
+            value: number | null;
+            /** Well */
+            well: string;
+        };
+        /** @enum {string} */
+        WellMeasurementStatus: "measured" | "no_contributors" | "unavailable" | "ambiguous";
         /** WellMetadataSummary */
         WellMetadataSummary: {
             /** Compound */
@@ -1341,6 +1440,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetMatchesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    measurement_pick_api_datasets__dataset_id__measurements_pick_get: {
+        parameters: {
+            query: {
+                well: string;
+                site: number;
+                /** @description Displayed image's zero-based frame index */
+                t: number;
+                feature: "Nuc_Intensity_Mean_DNA" | "Cell_Intensity_Mean_Actin";
+                model: string;
+                x: number;
+                y: number;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectMeasurementResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    measurement_well_api_datasets__dataset_id__measurements_well_get: {
+        parameters: {
+            query: {
+                well: string;
+                site: number;
+                /** @description Displayed image's zero-based frame index */
+                t: number;
+                feature: "Nuc_Intensity_Mean_DNA" | "Cell_Intensity_Mean_Actin";
+                model?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WellMeasurementResponse"];
                 };
             };
             /** @description Validation Error */

@@ -70,6 +70,7 @@ from .routes import datasets as dataset_routes
 from .routes import filesystem as filesystem_routes
 from .routes import handshake as handshake_routes
 from .routes import masks as mask_routes
+from .routes import measurements as measurement_routes
 from .routes import zarr as zarr_routes
 from .settings import ServerSettings
 
@@ -619,6 +620,7 @@ def create_app(
     app.include_router(filesystem_routes.router)
     app.include_router(dataset_routes.router)
     app.include_router(mask_routes.router)
+    app.include_router(measurement_routes.router)
     app.include_router(zarr_routes.router)
 
     return app

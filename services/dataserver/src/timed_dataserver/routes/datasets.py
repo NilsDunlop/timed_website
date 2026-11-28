@@ -35,6 +35,7 @@ router = APIRouter()
 
 QC_FOLDERS_NOT_LINKABLE = "Configured QC folders cannot be linked"
 MASK_FOLDERS_NOT_LINKABLE = "Configured mask folders cannot be linked"
+MEASUREMENT_FOLDERS_NOT_LINKABLE = "Configured measurement folders cannot be linked"
 
 
 @router.get("/api/datasets", response_model=DatasetListResponse)
@@ -42,6 +43,7 @@ async def list_datasets(ctx: Annotated[ServerContext, Depends(get_context)]) -> 
     datasets = [
         await displayed_dataset(ctx, record)
         for record in ctx.registry.list()
+        if not ctx.measurement_private_roots.contains_raw(record.path)
     ]
     return DatasetListResponse(datasets=datasets)
 
@@ -56,6 +58,8 @@ async def link_dataset(
         raise forbidden(PathForbiddenError(QC_FOLDERS_NOT_LINKABLE))
     if ctx.mask_private_roots.contains_raw(request.path):
         raise forbidden(PathForbiddenError(MASK_FOLDERS_NOT_LINKABLE))
+    if ctx.measurement_private_roots.contains_raw(request.path):
+        raise forbidden(PathForbiddenError(MEASUREMENT_FOLDERS_NOT_LINKABLE))
     packed = await packed_path(ctx, request.path)
     if packed is not None:
         if packed.plate is None:
@@ -77,6 +81,8 @@ async def link_dataset(
         raise forbidden(PathForbiddenError(QC_FOLDERS_NOT_LINKABLE))
     if ctx.mask_private_roots.contains(path):
         raise forbidden(PathForbiddenError(MASK_FOLDERS_NOT_LINKABLE))
+    if ctx.measurement_private_roots.contains(path):
+        raise forbidden(PathForbiddenError(MEASUREMENT_FOLDERS_NOT_LINKABLE))
     descriptor = inspect_store(path)
     if descriptor is None:
         raise HTTPException(status_code=422, detail="Path is not a recognized OME-Zarr store")

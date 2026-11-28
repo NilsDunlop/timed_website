@@ -1,0 +1,113 @@
+"""Write small CellProfiler measurement exports for the synthetic TIMED fixture."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from statistics import median
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+if __package__:
+    from . import timed_mask_stores as masks
+else:
+    import timed_mask_stores as masks
+
+TIMED_FEATURES_DIRECTORY = "timed-features"
+TIMED_PROFILES_DIRECTORY = "timed-profiles"
+DNA = "Nuc_Intensity_Mean_DNA"
+ACTIN = "Cell_Intensity_Mean_Actin"
+_PLATE = "test_plate"
+_WELL = "B01"
+_OBJECT_SCHEMA = pa.schema(
+    [
+        ("plate", pa.string()),
+        ("well", pa.string()),
+        ("site", pa.int64()),
+        ("t", pa.int64()),
+        ("feature_cell_label", pa.int64()),
+        ("primary_nucleus_label", pa.int64()),
+        (DNA, pa.float64()),
+        (ACTIN, pa.float64()),
+    ]
+)
+
+
+def _object_row(
+    site: int, t: int, dna: float | None, actin: float | None, *, label: int = 1
+) -> dict:
+    return {
+        "plate": _PLATE,
+        "well": _WELL,
+        "site": site,
+        "t": t,
+        "feature_cell_label": label,
+        "primary_nucleus_label": label,
+        DNA: dna,
+        ACTIN: actin,
+    }
+
+
+def _write_object_parts(output: Path, root: Path, rows: list[dict]) -> None:
+    segmentation = output / masks.TIMED_SEGMENTATION_DIRECTORY
+    parts = []
+    for site in (1, 2):
+        identity = {"well": _WELL, "site": site}
+        for kind, run in (("cell", masks.CELL_RUN), ("nucleus", masks.NUCLEUS_RUN)):
+            array = masks.run_array_dir(segmentation, _PLATE, _WELL, site, run)
+            plan = json.dumps(
+                {"plate": _PLATE, "well": _WELL, "site": site, "run_id": run}, sort_keys=True
+            ).encode()
+            (array.parents[2] / "plan.json").write_bytes(plan)
+            identity[f"{kind}_label_plan_sha256"] = hashlib.sha256(plan).hexdigest()
+        file = f"{_WELL}_s{site}.parquet"
+        table = pa.Table.from_pylist([row for row in rows if row["site"] == site], _OBJECT_SCHEMA)
+        pq.write_table(table, root / file)
+        parts.append({"file": file, "rows": table.num_rows, "site": identity})
+    manifest = {
+        "complete": True,
+        "plate": _PLATE,
+        "featurizer": "cellprofiler",
+        "parts": parts,
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+
+
+def _write_well_profiles(root: Path, rows: list[dict]) -> None:
+    medians = []
+    counts = []
+    for t in range(3):
+        key = {"plate": _PLATE, "well": _WELL, "t": t, "population": "all"}
+        values = {
+            feature: [row[feature] for row in rows if row["t"] == t and row[feature] is not None]
+            for feature in (DNA, ACTIN)
+        }
+        medians.append(
+            key | {feature: median(items) if items else None for feature, items in values.items()}
+        )
+        counts.append(key | {feature: len(items) for feature, items in values.items()})
+    pq.write_table(pa.Table.from_pylist(medians), root / "median.parquet")
+    pq.write_table(pa.Table.from_pylist(counts), root / "n.parquet")
+
+
+def write_fixture_timed_measurements(output: Path) -> None:
+    """Write the two v1 export roots after creating the synthetic production masks."""
+    objects = output / TIMED_FEATURES_DIRECTORY / "cellprofiler" / _PLATE
+    profiles = output / TIMED_PROFILES_DIRECTORY / "cellprofiler" / _PLATE
+    objects.mkdir(parents=True)
+    profiles.mkdir(parents=True)
+    rows = [
+        _object_row(1, 0, 0.25, 0.5),
+        _object_row(2, 0, 0.5, 1.0),
+        _object_row(1, 1, 0.0, 0.75),
+        _object_row(2, 1, 0.5, 0.25),
+        # Label 1 refers to a different cell in the frame-2 mask.
+        _object_row(1, 2, None, 0.25),
+        _object_row(1, 2, None, None, label=2),
+        # Two rows claim the same nucleus key, while their cell keys are distinct.
+        _object_row(1, 2, None, None, label=3) | {"primary_nucleus_label": 1},
+    ]
+    _write_object_parts(output, objects, rows)
+    _write_well_profiles(profiles, rows)

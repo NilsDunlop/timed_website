@@ -20,11 +20,13 @@ from .base import FileResource, MaskSource, MemoryResource, ZarrResource
 
 
 def _refuse_private_folders(ctx: ServerContext, path: Path) -> None:
-    """Never serve a configured QC or mask folder: blind=1 protects only /api/qc."""
+    """Keep configured auxiliary data out of the linked store's file API."""
     if ctx.qc_private_roots.contains(path):
         raise PathForbiddenError("Configured QC folders are not served")
     if ctx.mask_private_roots.contains(path):
         raise PathForbiddenError("Configured mask folders are not served")
+    if ctx.measurement_private_roots.contains(path):
+        raise PathForbiddenError("Configured measurement folders are not served")
 
 
 class NativeStoreReader:

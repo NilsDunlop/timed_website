@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -24,3 +25,5 @@ class ServerSettings:
     timed_masks: tuple[TimedMaskMapping, ...] = ()
     collections: tuple[str, ...] = ()
     """Configured collection paths, spelled as the profile gives them."""
+    timed_features: Mapping[Path, Path] = field(default_factory=dict)
+    timed_profiles: Mapping[Path, Path] = field(default_factory=dict)

@@ -25,14 +25,16 @@ class TimedMaskFolder:
     plate: Path
     plate_name: str
 
+    def run_directory(self, well: str, site: int, run: str) -> Path:
+        """The production run's directory beside its plan and labels."""
+        return self.plate / "sites" / f"{well}_s{site}" / "stage1" / run
+
     def array_dir(self, well: str, site: int, array: str) -> Path:
         """The directory of one array (export) or of one run's array (production)."""
         name = f"{well}_s{site}"
         if self.layout == "export":
             return self.plate / f"{name}.zarr" / array
-        return (
-            self.plate / "sites" / name / "stage1" / array / "labels" / self.plate_name
-        ) / f"{name}.zarr"
+        return self.run_directory(well, site, array) / "labels" / self.plate_name / f"{name}.zarr"
 
     def label(self, well: str, site: int, array: str) -> str:
         """The array's path relative to the mask folder, as errors name it."""

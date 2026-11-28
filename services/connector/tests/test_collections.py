@@ -556,8 +556,21 @@ def test_local_masks_root_is_normalized_without_existence_checks(
         profile("masks=ambiguous")
 
 
+@pytest.mark.parametrize("field", ["features_root", "profiles_root"])
+def test_measurement_roots_are_independent_private_slurm_paths(field: str) -> None:
+    base = {"id": "timed", "title": "TIMED", "path": "/data/root/timed"}
+    with pytest.raises(ValidationError, match=f"{field} must be an absolute POSIX path"):
+        slurm_profile(collections=[{**base, field: "relative/v1"}])
+    with pytest.raises(ValidationError, match="Measurement mapping paths must not contain '='"):
+        slurm_profile(collections=[{**base, field: "/invalid=path"}])
+    profile = slurm_profile(collections=[{**base, field: "/private/{username}/v1"}])
+    assert getattr(profile.for_user("colleague").collections[0], field) == "/private/colleague/v1"
+    assert getattr(profile.collections[0], field) == "/private/{username}/v1"
+    assert field not in profile.collections[0].model_dump()
+
+
 @pytest.mark.asyncio
-async def test_profile_listing_never_exposes_the_masks_root(tmp_path: Path) -> None:
+async def test_profile_listing_keeps_configured_auxiliary_roots_private(tmp_path: Path) -> None:
     profile = slurm_profile(
         collections=[
             {
@@ -567,6 +580,8 @@ async def test_profile_listing_never_exposes_the_masks_root(tmp_path: Path) -> N
                 "default": True,
                 "masks_root": "/private/masks/corrected",
                 "segmentation_root": "/private/seg/track",
+                "features_root": "/private/features/v1",
+                "profiles_root": "/private/profiles/v1",
             }
         ]
     )
@@ -593,4 +608,4 @@ async def test_profile_listing_never_exposes_the_masks_root(tmp_path: Path) -> N
     ]
     assert "masks" not in response.text.lower()
     assert "segmentation" not in response.text.lower()
-    assert "/private/seg" not in response.text
+    assert "/private/" not in response.text

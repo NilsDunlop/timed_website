@@ -501,6 +501,16 @@ def test_the_arrhenius_timed_collection_reads_the_production_segmentation() -> N
     assert "--timed-masks" not in script
 
 
+def test_the_arrhenius_timed_collection_has_both_measurement_exports() -> None:
+    profile = load_profiles(SHARED_PROFILES).get("arrhenius")
+    timed, cell_health = profile.collections
+    for kind in ("features", "profiles"):
+        root = getattr(timed, f"{kind}_root")
+        assert root.startswith(SHARED_STORAGE)
+        assert root.endswith(f"/TIMED/seg/track_v0/{kind}/v1")
+        assert getattr(cell_health, f"{kind}_root") is None
+
+
 def test_first_plate_skips_entries_without_ome_zarr_metadata() -> None:
     plate = {
         "name": "PB100087_P1.1.zarr",
@@ -532,6 +542,8 @@ def test_export_openapi(capsys: pytest.CaptureFixture[str]) -> None:
     assert "qc_annotations" not in collection_schema["properties"]
     assert "masks_root" not in collection_schema["properties"]
     assert "segmentation_root" not in collection_schema["properties"]
+    assert "features_root" not in collection_schema["properties"]
+    assert "profiles_root" not in collection_schema["properties"]
 
 
 def test_committed_openapi_matches_export(capsys: pytest.CaptureFixture[str]) -> None:
@@ -896,7 +908,7 @@ def test_data_server_connection_repr_keeps_the_token_out() -> None:
     assert connection.token == "token-that-must-stay-private"
 
 
-def test_slurm_script_maps_each_timed_collection_to_its_masks() -> None:
+def test_slurm_script_maps_each_timed_collection_to_its_optional_products() -> None:
     profile = slurm_profile(
         data_roots=["/data/with space"],
         collections=[
@@ -906,6 +918,8 @@ def test_slurm_script_maps_each_timed_collection_to_its_masks() -> None:
                 "path": "/data/with space/zarr",
                 "masks_root": "/masks with space/corrected",
                 "segmentation_root": "/seg with space/track",
+                "features_root": "/data with space/features/v1",
+                "profiles_root": "/data with space/profiles/v1",
             },
             {"id": "other", "title": "Other", "path": "/data/with space/other"},
         ],
@@ -919,6 +933,9 @@ def test_slurm_script_maps_each_timed_collection_to_its_masks() -> None:
     assert script.count("--timed-masks") == 1
     assert "--timed-segmentation '/data/with space/zarr=/seg with space/track'" in script
     assert script.count("--timed-segmentation") == 1
+    for kind in ("features", "profiles"):
+        assert f"--timed-{kind} '/data/with space/zarr=/data with space/{kind}/v1'" in script
+        assert script.count(f"--timed-{kind}") == 1
     # Every collection is named, so the server can report one this account can't read.
     assert "--collection '/data/with space/zarr'" in script
     assert "--collection '/data/with space/other'" in script
@@ -926,14 +943,16 @@ def test_slurm_script_maps_each_timed_collection_to_its_masks() -> None:
 
 
 @pytest.mark.asyncio
-async def test_local_backend_forwards_the_masks_root_without_prechecking_it(
+async def test_local_backend_forwards_timed_roots_without_prechecking_them(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     data_root = tmp_path / "data"
     data_root.mkdir()
     masks_root = tmp_path / "future-masks"
     segmentation_root = tmp_path / "future-seg"
+    measurement_roots = {kind: tmp_path / f"future-{kind}" for kind in ("features", "profiles")}
     profile = Profile.model_validate(
         {
             "id": "local",
@@ -947,6 +966,7 @@ async def test_local_backend_forwards_the_masks_root_without_prechecking_it(
                     "path": str(data_root),
                     "masks_root": str(masks_root),
                     "segmentation_root": str(segmentation_root),
+                    **{f"{kind}_root": root.name for kind, root in measurement_roots.items()},
                 }
             ],
         }
@@ -974,6 +994,10 @@ async def test_local_backend_forwards_the_masks_root_without_prechecking_it(
         assert "--qc-export" not in arguments
         assert not masks_root.exists()
         assert not segmentation_root.exists()
+        for kind, root in measurement_roots.items():
+            position = arguments.index(f"--timed-{kind}")
+            assert arguments[position + 1] == f"{data_root.resolve()}={root.resolve()}"
+            assert not root.exists()
     finally:
         await backend.close(context)  # type: ignore[arg-type]
 

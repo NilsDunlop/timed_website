@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .models import AccessIssue
+from .models import AccessIssue, AccessIssueKind
 from .paths import os_error_reason
 from .qc_config import QcPathConfig
 from .settings import ServerSettings
@@ -81,6 +82,8 @@ class StartupAccess:
     metadata_root: Path | None
     qc_paths: tuple[QcPathConfig, ...]
     timed_masks: tuple[TimedMaskMapping, ...]
+    timed_features: Mapping[Path, Path]
+    timed_profiles: Mapping[Path, Path]
     issues: tuple[AccessIssue, ...]
 
 
@@ -99,6 +102,8 @@ def _collections(settings: ServerSettings) -> dict[Path, str]:
         *((Path(raw).expanduser(), raw) for raw in settings.collections),
         *((config.index_path, str(config.index_path)) for config in settings.qc_paths),
         *((mapping.collection, str(mapping.collection)) for mapping in settings.timed_masks),
+        *((path, str(path)) for path in settings.timed_features),
+        *((path, str(path)) for path in settings.timed_profiles),
     ]
     spellings: dict[Path, str] = {}
     for path, spelling in candidates:
@@ -113,7 +118,7 @@ def check_startup_access(settings: ServerSettings) -> StartupAccess:
     A data root the account can't look up is left out of the guard; one it can
     look up but not list stays in. A root is reported only when no collection
     lies in it, since each such collection is reported instead. QC and mask
-    folders are reported without their paths, which profiles never show.
+    and measurement folders are reported without their paths, which profiles never show.
     """
     collections = _collections(settings)
     unreadable_collections: set[Path] = set()
@@ -147,6 +152,29 @@ def check_startup_access(settings: ServerSettings) -> StartupAccess:
             metadata_root = None
 
     feature_issues: list[AccessIssue] = []
+
+    def measurement_paths(
+        mappings: Mapping[Path, Path], kind: AccessIssueKind
+    ) -> dict[Path, Path]:
+        readable: dict[Path, Path] = {}
+        for collection_path, folder in mappings.items():
+            if collection_path in unreadable_collections:
+                continue
+            reason = unreadable(folder.expanduser())
+            if reason is None:
+                readable[collection_path] = folder
+            else:
+                feature_issues.append(
+                    AccessIssue(
+                        kind=kind,
+                        reason=reason,
+                        collection=collections.get(collection_path, str(collection_path)),
+                    )
+                )
+        return readable
+
+    timed_features = measurement_paths(settings.timed_features, "features")
+    timed_profiles = measurement_paths(settings.timed_profiles, "profiles")
     timed_masks: list[TimedMaskMapping] = []
     for mapping in settings.timed_masks:
         if mapping.collection in unreadable_collections:
@@ -184,5 +212,7 @@ def check_startup_access(settings: ServerSettings) -> StartupAccess:
         metadata_root=metadata_root,
         qc_paths=tuple(qc_paths),
         timed_masks=tuple(timed_masks),
+        timed_features=timed_features,
+        timed_profiles=timed_profiles,
         issues=(*root_issues, *metadata_issues, *collection_issues, *feature_issues),
     )

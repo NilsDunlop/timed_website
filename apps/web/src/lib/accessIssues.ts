@@ -1,7 +1,7 @@
 // What the connected account can't read. The data server checks each
 // configured path once at startup and reports it in the handshake; this turns
 // that report into plain messages and tells which datasets and features are
-// unavailable. Mask and QC folders are never named: profiles keep them private.
+// unavailable. Profiles keep mask, measurement, and QC folders private.
 import type { components } from "./api/dataserver-schema";
 
 export type AccessIssue = components["schemas"]["AccessIssue"];
@@ -14,6 +14,8 @@ const KINDS: ReadonlySet<string> = new Set<AccessIssue["kind"]>([
   "collection",
   "masks",
   "segmentation",
+  "features",
+  "profiles",
   "qc_export",
   "qc_annotations",
 ]);
@@ -89,6 +91,10 @@ export function accessMessage(
     case "masks":
     case "segmentation":
       return `Your account can't read the ${owner}segmentation, so its outlines are unavailable.`;
+    case "features":
+      return `Your account can't read the ${owner}object measurements.`;
+    case "profiles":
+      return `Your account can't read the ${owner}well measurement profiles.`;
     case "qc_export":
       return `Your account can't read the ${owner}QC export, so QC review is unavailable.`;
     case "qc_annotations":

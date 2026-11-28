@@ -57,6 +57,8 @@ def test_browser_runner_writes_legacy_and_collection_profiles(tmp_path: Path) ->
             "path": str(timed_root),
             "masks_root": str(timed_root / "timed-masks"),
             "segmentation_root": str(timed_root / "timed-seg"),
+            "features_root": str(timed_root / "timed-features"),
+            "profiles_root": str(timed_root / "timed-profiles"),
         },
         {
             "id": "idr0080",
@@ -70,6 +72,8 @@ def test_browser_runner_writes_legacy_and_collection_profiles(tmp_path: Path) ->
     cluster_timed = profiles["test-cluster-datasets"]["collections"][0]
     assert cluster_timed["masks_root"] == "/cluster/timed/timed-masks"
     assert cluster_timed["segmentation_root"] == "/cluster/timed/timed-seg"
+    assert cluster_timed["features_root"] == "/cluster/timed/timed-features"
+    assert cluster_timed["profiles_root"] == "/cluster/timed/timed-profiles"
     assert profiles["test-cluster-datasets"]["collections"][1] == {
         "id": "idr0080",
         "title": "Cell Health",

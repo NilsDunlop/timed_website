@@ -82,7 +82,9 @@ def test_regenerating_replaces_only_the_mask_folder(tmp_path: Path) -> None:
     sibling = tmp_path / "test_plate.zarr"
     sibling.mkdir()
     for _run in range(2):
-        make_test_data._replace_timed_masks_directory(tmp_path)
+        make_test_data._remove_generated_timed_directory(
+            tmp_path, timed_mask_stores.TIMED_MASKS_DIRECTORY
+        )
         root = _write(tmp_path)
     assert sorted(path.name for path in root.iterdir()) == ["test_plate.zarr", "test_plate_2.zarr"]
     assert sibling.is_dir()
@@ -159,7 +161,17 @@ def test_production_labels_differ_from_the_exports_on_every_frame(tmp_path: Path
             )
             nucleus_total = timed_mask_stores.production_nucleus_count(index, t)
             assert np.unique(nuclei[t]).tolist() == list(range(nucleus_total + 1))
-            assert np.array_equal(cells[t][nuclei[t] > 0], nuclei[t][nuclei[t] > 0])
+            if index == timed_mask_stores.MEASUREMENT_FIELD_INDEX:
+                # The first nucleus crosses into cell 2 while its centroid stays in cell 1.
+                x = 64 + 40 * t
+                first, second = (2, 1) if t == 2 else (1, 2)
+                assert cells[t, 130, x] == second and nuclei[t, 130, x] == first
+                y_centroid, x_centroid = np.argwhere(nuclei[t] == first).mean(axis=0)
+                assert cells[t, round(y_centroid), round(x_centroid)] == first
+                other_nuclei = (nuclei[t] > 0) & (nuclei[t] != first)
+                assert np.array_equal(cells[t][other_nuclei], nuclei[t][other_nuclei])
+            else:
+                assert np.array_equal(cells[t][nuclei[t] > 0], nuclei[t][nuclei[t] > 0])
             assert not np.array_equal(
                 cells[t] > 0, timed_mask_stores.frame_labels(index, t, *SHAPE[1:]) > 0
             )
@@ -168,11 +180,11 @@ def test_production_labels_differ_from_the_exports_on_every_frame(tmp_path: Path
 def test_regenerating_replaces_only_the_segmentation_folder(tmp_path: Path) -> None:
     masks = _write(tmp_path)
     for _run in range(2):
-        make_test_data._replace_timed_masks_directory(
+        make_test_data._remove_generated_timed_directory(
             tmp_path, timed_mask_stores.TIMED_SEGMENTATION_DIRECTORY
         )
         root = _write_segmentation(tmp_path)
     assert sorted(path.name for path in root.iterdir()) == ["test_plate", "test_plate_2"]
     assert masks.is_dir()
-    with pytest.raises(ValueError, match="unexpected mask folder"):
-        make_test_data._replace_timed_masks_directory(tmp_path, "test_plate.zarr")
+    with pytest.raises(ValueError, match="unexpected TIMED fixture folder"):
+        make_test_data._remove_generated_timed_directory(tmp_path, "test_plate.zarr")

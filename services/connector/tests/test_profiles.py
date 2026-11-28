@@ -57,7 +57,11 @@ def _shared() -> dict[str, Any]:
 def test_personal_entries_override_shared_profiles_by_id_and_add_their_own(
     tmp_path: Path,
 ) -> None:
-    shared = _write(tmp_path / "profiles.yaml", [_shared()])
+    shared_profile = _shared()
+    shared_profile["collections"][0].update(
+        features_root="/data/features/v1", profiles_root="/data/profiles/v1"
+    )
+    shared = _write(tmp_path / "profiles.yaml", [shared_profile])
     personal = _write(
         tmp_path / "profiles.local.yaml",
         [
@@ -66,6 +70,7 @@ def test_personal_entries_override_shared_profiles_by_id_and_add_their_own(
                 "username": "alice",
                 "slurm": {"account": "own-project"},
                 "collections": [
+                    {"id": "timed", "features_root": "/home/{username}/features/v1"},
                     {"id": "cells", "qc_annotations": "/home/alice/annotations"},
                     {"id": "extra", "title": "Extra", "path": "/data/images/extra"},
                 ],
@@ -92,6 +97,9 @@ def test_personal_entries_override_shared_profiles_by_id_and_add_their_own(
     )
     # Collections merge by id; a new id is added after the shared ones.
     assert [collection.id for collection in cluster.collections] == ["timed", "cells", "extra"]
+    timed = cluster.for_user("alice").collections[0]
+    assert timed.features_root == "/home/alice/features/v1"
+    assert timed.profiles_root == "/data/profiles/v1"
     cells = cluster.collections[1]
     assert cells.qc_export == "/data/qc/export"
     assert cells.qc_annotations == "/home/alice/annotations"
