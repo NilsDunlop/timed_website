@@ -9,6 +9,7 @@ from statistics import median
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from timed_dataserver.timed_measurement_dictionary import DECLARATION_DIGEST, INTENSITY_FEATURES
 
 if __package__:
     from . import timed_mask_stores as masks
@@ -19,8 +20,18 @@ TIMED_FEATURES_DIRECTORY = "timed-features"
 TIMED_PROFILES_DIRECTORY = "timed-profiles"
 DNA = "Nuc_Intensity_Mean_DNA"
 ACTIN = "Cell_Intensity_Mean_Actin"
+CYTO_ACTIN = "Cyto_Intensity_Mean_Actin"
+GOLGI_MEAN = "Golgi_Intensity_Mean_Golgi"
+ACTIN_SUM = "Cell_Intensity_Integrated_Actin"
+ACTIN_OFFSET = "Cell_Intensity_MassDisplacement_Actin"
+EULER_NUMBER = "Cell_AreaShape_EulerNumber_None"
 _PLATE = "test_plate"
 _WELL = "B01"
+_IDENTITY = {
+    "featurizer": {"name": "cellprofiler", "version": "1", "declaration_digest": DECLARATION_DIGEST}
+}
+_PROFILE_IDENTITY = {"sources": {"table": {"identity": _IDENTITY}}}
+_FEATURES = tuple(feature.id for feature in INTENSITY_FEATURES) + (EULER_NUMBER,)
 _OBJECT_SCHEMA = pa.schema(
     [
         ("plate", pa.string()),
@@ -29,8 +40,7 @@ _OBJECT_SCHEMA = pa.schema(
         ("t", pa.int64()),
         ("feature_cell_label", pa.int64()),
         ("primary_nucleus_label", pa.int64()),
-        (DNA, pa.float64()),
-        (ACTIN, pa.float64()),
+        *((feature, pa.float64()) for feature in _FEATURES),
     ]
 )
 
@@ -38,6 +48,19 @@ _OBJECT_SCHEMA = pa.schema(
 def _object_row(
     site: int, t: int, dna: float | None, actin: float | None, *, label: int = 1
 ) -> dict:
+    values = {}
+    for descriptor in INTENSITY_FEATURES:
+        value = actin if descriptor.join_target == "cell" else dna
+        if value is not None and descriptor.format == "integrated":
+            value *= 200
+        if value is not None and descriptor.format == "distance":
+            value *= 2
+        values[descriptor.id] = value
+    values[EULER_NUMBER] = -1.0
+    if site == 1 and t == 0 and label == 1:
+        values.update(
+            {CYTO_ACTIN: 0.4, GOLGI_MEAN: 0.2, ACTIN_SUM: 123.45678, ACTIN_OFFSET: 1.23456}
+        )
     return {
         "plate": _PLATE,
         "well": _WELL,
@@ -45,8 +68,7 @@ def _object_row(
         "t": t,
         "feature_cell_label": label,
         "primary_nucleus_label": label,
-        DNA: dna,
-        ACTIN: actin,
+        **values,
     }
 
 
@@ -64,12 +86,13 @@ def _write_object_parts(output: Path, root: Path, rows: list[dict]) -> None:
             identity[f"{kind}_label_plan_sha256"] = hashlib.sha256(plan).hexdigest()
         file = f"{_WELL}_s{site}.parquet"
         table = pa.Table.from_pylist([row for row in rows if row["site"] == site], _OBJECT_SCHEMA)
-        pq.write_table(table, root / file)
+        pq.write_table(_with_identity(table, _IDENTITY | {"site": identity}), root / file)
         parts.append({"file": file, "rows": table.num_rows, "site": identity})
     manifest = {
         "complete": True,
         "plate": _PLATE,
         "featurizer": "cellprofiler",
+        "identity": _IDENTITY,
         "parts": parts,
     }
     (root / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
@@ -82,14 +105,37 @@ def _write_well_profiles(root: Path, rows: list[dict]) -> None:
         key = {"plate": _PLATE, "well": _WELL, "t": t, "population": "all"}
         values = {
             feature: [row[feature] for row in rows if row["t"] == t and row[feature] is not None]
-            for feature in (DNA, ACTIN)
+            for feature in _FEATURES
         }
         medians.append(
             key | {feature: median(items) if items else None for feature, items in values.items()}
         )
         counts.append(key | {feature: len(items) for feature, items in values.items()})
-    pq.write_table(pa.Table.from_pylist(medians), root / "median.parquet")
-    pq.write_table(pa.Table.from_pylist(counts), root / "n.parquet")
+    keys = [
+        ("plate", pa.string()),
+        ("well", pa.string()),
+        ("t", pa.int64()),
+        ("population", pa.string()),
+    ]
+    for name, rows, dtype in (("median", medians, pa.float64()), ("n", counts, pa.int64())):
+        schema = pa.schema([*keys, *((feature, dtype) for feature in _FEATURES)])
+        pq.write_table(
+            _with_identity(pa.Table.from_pylist(rows, schema), _PROFILE_IDENTITY),
+            root / f"{name}.parquet",
+        )
+    manifest = {
+        "complete": True,
+        "plate": _PLATE,
+        "featurizer": "cellprofiler",
+        "identity": _PROFILE_IDENTITY,
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+
+
+def _with_identity(table: pa.Table, identity: dict) -> pa.Table:
+    return table.replace_schema_metadata(
+        {b"timed.identity": json.dumps(identity, sort_keys=True).encode()}
+    )
 
 
 def write_fixture_timed_measurements(output: Path) -> None:
@@ -108,6 +154,7 @@ def write_fixture_timed_measurements(output: Path) -> None:
         _object_row(1, 2, None, None, label=2),
         # Two rows claim the same nucleus key, while their cell keys are distinct.
         _object_row(1, 2, None, None, label=3) | {"primary_nucleus_label": 1},
+        _object_row(1, 2, None, 0.25, label=5) | {"primary_nucleus_label": 0},
     ]
     _write_object_parts(output, objects, rows)
     _write_well_profiles(profiles, rows)
