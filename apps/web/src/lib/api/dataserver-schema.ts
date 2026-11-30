@@ -1283,7 +1283,7 @@ export interface components {
             type: string;
         };
         /** @enum {string} */
-        ValueFormat: "scaled" | "integrated" | "distance" | "number" | "area" | "ratio" | "count" | "px^3" | "px^4" | "px^5" | "px^6" | "px^7";
+        ValueFormat: "scaled" | "integrated" | "distance" | "number" | "area" | "ratio" | "count" | "px^3" | "px^4" | "px^5" | "px^6" | "px^7" | "percent" | "fraction" | "rad" | "cells/px²" | "nuclear diameters";
         /** WellBlockResponse */
         WellBlockResponse: {
             /** Dmso */
@@ -1652,7 +1652,7 @@ export interface operations {
                 well: string;
                 site: number;
                 /** @description Measurement families to describe */
-                family?: "Intensity" | "AreaShape" | "all";
+                family?: "Intensity" | "AreaShape" | "RadialDistribution" | "Texture" | "Colocalization" | "Granularity" | "Neighbors" | "Organization" | "Count" | "all";
             };
             header?: never;
             path: {

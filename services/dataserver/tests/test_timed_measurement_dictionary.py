@@ -3,6 +3,7 @@ from collections import Counter
 from timed_dataserver.timed_measurement_dictionary import (
     AREA_SHAPE_FEATURES,
     DECLARATION_DIGEST,
+    FEATURE_FAMILIES,
     FEATURES_BY_ID,
     INTENSITY_FEATURES,
     declaration_digest,
@@ -118,3 +119,50 @@ def test_feature_domains_preserve_zero_large_and_signed_values() -> None:
     assert FEATURES_BY_ID["Cell_AreaShape_InertiaTensor01_None"].accepts(-12.5)
     assert FEATURES_BY_ID["Cell_AreaShape_CentralMoment03_None"].accepts(-1200.0)
     assert FEATURES_BY_ID["Cell_AreaShape_EulerNumber_None"].accepts(-1.5)
+
+
+def test_all_declared_families_preserve_units_signal_order_and_distinguishing_parameters() -> None:
+    assert [(name, len(features)) for name, features in FEATURE_FAMILIES.items()] == [
+        ("Intensity", 192),
+        ("AreaShape", 287),
+        ("RadialDistribution", 164),
+        ("Texture", 156),
+        ("Colocalization", 54),
+        ("Granularity", 48),
+        ("Neighbors", 10),
+        ("Organization", 4),
+        ("Count", 1),
+    ]
+    ids = [feature.id for features in FEATURE_FAMILIES.values() for feature in features]
+    assert len(ids) == 916 and set(ids) == FEATURES_BY_ID.keys()
+    ring = FEATURES_BY_ID["Cell_RadialDistribution_FracAtD_DNA_1"]
+    later_ring = FEATURES_BY_ID["Cell_RadialDistribution_FracAtD_DNA_4"]
+    magnitude = FEATURES_BY_ID["Nuc_RadialDistribution_ZernikeMagnitude11_DNA"]
+    assert ring.label != later_ring.label and ring.parameters["ring"] == 1
+    assert ring.parameters["rings"] == 4
+    assert (ring.signal, ring.format, ring.unit) == ("DNA", "ratio", "ratio")
+    assert "magnitude (1, 1)" in magnitude.label
+    assert (magnitude.join_target, magnitude.outline, magnitude.format) == (
+        "nucleus", "nucleus", "scaled"
+    )
+    assert magnitude.accepts(1.25)
+
+    offset3 = FEATURES_BY_ID["Cyto_Texture_AngularSecondMoment_Actin_3"]
+    offset5 = FEATURES_BY_ID["Cyto_Texture_AngularSecondMoment_Actin_5"]
+    assert offset3.label != offset5.label and offset5.parameters["offset_px"] == 5
+    assert (offset5.signal, offset5.outline, offset5.unit) == ("Actin", "cell", "dimensionless")
+    first = FEATURES_BY_ID["Cell_Colocalization_Manders1_GolgiDNA"]
+    second = FEATURES_BY_ID["Cell_Colocalization_Manders2_GolgiDNA"]
+    assert first.label != second.label and first.signal == second.signal == "Golgi / DNA"
+    assert FEATURES_BY_ID["Cell_Colocalization_Pearson_ActinGolgi"].accepts(-0.5)
+    granularity = FEATURES_BY_ID["Cell_Granularity_Spectrum_Actin_1"]
+    assert granularity.parameters["step"] == 1 and granularity.unit == "percent"
+
+    neighbors = FEATURES_BY_ID["Cell_Neighbors_WithinRadiusCount_None_100"]
+    assert neighbors.signal == "None" and neighbors.parameters["radius_px"] == 100
+    assert (neighbors.format, neighbors.unit) == ("count", "count")
+    distance = FEATURES_BY_ID["Golgi_Organization_CentroidNucleusDistance_Golgi"]
+    radius = FEATURES_BY_ID["Golgi_Organization_RadiusOfGyration_Golgi"]
+    assert (distance.format, radius.format) == ("nuclear diameters", "distance")
+    fragments = FEATURES_BY_ID["Golgi_Count_Fragments_Golgi"]
+    assert fragments.accepts(0) and fragments.accepts(30.5) and not fragments.accepts(None)

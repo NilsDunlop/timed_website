@@ -35,8 +35,18 @@ from scripts.timed_measurement_stores import (
     CYTO_ACTIN,
     EULER_NUMBER,
     GOLGI_AREA,
+    GOLGI_FRAGMENTS,
     GOLGI_MEAN,
+    GRANULARITY,
+    MANDERS,
+    NEIGHBOR_COUNT,
     NUCLEUS_ECCENTRICITY,
+    PEARSON,
+    PERINUCLEAR_GOLGI,
+    RADIAL_MOMENT,
+    RADIAL_RING,
+    TEXTURE_OFFSET3,
+    TEXTURE_OFFSET5,
 )
 
 if TYPE_CHECKING:
@@ -256,10 +266,11 @@ def test_area_shape_uses_family_catalogue_and_existing_pooled_and_object_blocks(
         descriptor.id for descriptor in AREA_SHAPE_FEATURES
     ]
     assert all(row["family"] == "Intensity" and "dmso" not in row for row in intensity["features"])
-    assert _table(server, "catalogue", family="all")["features"] == (
+    existing = len(intensity["features"]) + len(shapes["features"])
+    assert _table(server, "catalogue", family="all")["features"][:existing] == (
         intensity["features"] + shapes["features"]
     )
-    assert _get(server, "catalogue", family="Texture").status_code == 422
+    assert _get(server, "catalogue", family="Unknown").status_code == 422
     shape = {row["id"]: row for row in shapes["features"]}
     assert {key for key, row in shape.items() if row["well"] or row["object"]} == {
         CELL_AREA, CELL_SOLIDITY, NUCLEUS_ECCENTRICITY, GOLGI_AREA, EULER_NUMBER
@@ -293,6 +304,57 @@ def test_area_shape_uses_family_catalogue_and_existing_pooled_and_object_blocks(
         GOLGI_AREA: 321.0,
         EULER_NUMBER: -1.0,
     }
+
+
+def test_remaining_families_describe_covered_columns_and_reuse_one_cell_pick(
+    server: tuple[TestClient, str],
+) -> None:
+    expected = {
+        "RadialDistribution": {RADIAL_RING, RADIAL_MOMENT},
+        "Texture": {TEXTURE_OFFSET3, TEXTURE_OFFSET5},
+        "Colocalization": {PEARSON, MANDERS},
+        "Granularity": {GRANULARITY},
+        "Neighbors": {NEIGHBOR_COUNT},
+        "Organization": {PERINUCLEAR_GOLGI},
+        "Count": {GOLGI_FRAGMENTS},
+    }
+    combined = _table(server, "catalogue", family="all")["features"]
+    assert len(combined) == len({row["id"] for row in combined}) == 489
+    for family, ids in expected.items():
+        selected = _table(server, "catalogue", family=family)["features"]
+        assert selected == [feature for feature in combined if feature["family"] == family]
+        assert {row["id"] for row in selected} == ids
+        assert all(row["well"] and row["object"] and not row["dmso"] for row in selected)
+    assert not _table(server, "catalogue", well="A01", family="Count")["features"]
+
+    picked = _table(server, "inspect", model=MODEL, target="cell", x=84, y=56)
+    assert picked["status"] == "selected" and picked["outline"]
+    assert (picked["label"], picked["primary_nucleus_label"]) == (1, 1)
+    features = ",".join(sorted(set.union(*expected.values())))
+    values = _table(
+        server,
+        "object-block",
+        model=MODEL,
+        target="cell",
+        selection=picked["selection"],
+        features=features,
+    )["values"]
+    assert values[RADIAL_RING] == {"status": "measured", "value": 0.0625}
+    assert values[RADIAL_MOMENT] == {"status": "measured", "value": 0.03125}
+    assert values[TEXTURE_OFFSET3] == {"status": "measured", "value": 0.125}
+    assert values[TEXTURE_OFFSET5] == {"status": "null", "value": None}
+    assert values[PEARSON] == {"status": "measured", "value": -0.5}
+    assert values[MANDERS] == {"status": "measured", "value": 0.25}
+    assert values[GRANULARITY] == {"status": "measured", "value": 45.0}
+    assert values[NEIGHBOR_COUNT] == {"status": "measured", "value": 3.0}
+    assert values[PERINUCLEAR_GOLGI] == {"status": "measured", "value": 0.625}
+    assert values[GOLGI_FRAGMENTS] == {"status": "measured", "value": 0.0}
+
+    well = _table(server, "well-block", features=f"{GOLGI_FRAGMENTS},{TEXTURE_OFFSET5}")["values"]
+    assert well[GOLGI_FRAGMENTS] == {"status": "measured", "value": 1.5, "n": 2}
+    assert well[TEXTURE_OFFSET5] == {"status": "measured", "value": 0.0625, "n": 1}
+    empty = _table(server, "well-block", t=1, features=GOLGI_FRAGMENTS)["values"][GOLGI_FRAGMENTS]
+    assert empty == {"status": "no_contributors", "value": None, "n": 0}
 
 
 def test_well_blocks_preserve_scale_counts_and_distinct_statuses(
@@ -464,6 +526,48 @@ def test_area_shape_reference_advertises_coverage_and_keeps_control_exclusion(
                 dmso_scope=catalogue["dmso_scope"], features=CELL_AREA,
             )["dmso"][CELL_AREA]
             assert values == {"status": "measured", "value": center, "n_values": 4, "n_wells": 5}
+
+
+def test_remaining_family_can_be_covered_only_by_the_correct_hourly_reference(
+    reference_root: Path, tmp_path: Path
+) -> None:
+    path = reference_root / PROFILES / "cellprofiler" / PLATE / "reference.parquet"
+    table = pq.read_table(path)
+    exclusions = table["left_out_well"].to_pylist()
+    statistics = table["statistic"].to_pylist()
+    values = [
+        {"center": 0.0 if not excluded else 2.0, "n_values": 4, "n_wells": 5}.get(stat)
+        for excluded, stat in zip(exclusions, statistics, strict=True)
+    ]
+    table = table.drop([ACTIN, DNA]).append_column(
+        GOLGI_FRAGMENTS, pa.array(values, type=pa.float64())
+    )
+    pq.write_table(table, path)
+    with _server(reference_root, tmp_path / "state") as server:
+        intensity = _table(server, "catalogue")
+        assert "dmso_scope" not in intensity
+        assert all("dmso" not in row for row in intensity["features"])
+        combined = _table(server, "catalogue", family="all")
+        assert combined.get("dmso_scope")
+        assert {row["id"] for row in combined["features"] if row["dmso"]} == {GOLGI_FRAGMENTS}
+
+        scope = _table(server, "catalogue", well="A01", family="Count")
+        row, = scope["features"]
+        assert (row["id"], row["well"], row["object"], row["dmso"]) == (
+            GOLGI_FRAGMENTS, False, False, True
+        )
+        for well, excluded, center in (("A01", None, 0.0), ("A02", "A02", 2.0)):
+            catalogue = _table(server, "catalogue", well=well, family="Count")
+            assert catalogue.get("dmso_excluded_well") == excluded
+            reading = _table(
+                server,
+                "well-block",
+                product="dmso",
+                well=well,
+                dmso_scope=catalogue["dmso_scope"],
+                features=GOLGI_FRAGMENTS,
+            )["dmso"][GOLGI_FRAGMENTS]
+            assert reading == {"status": "measured", "value": center, "n_values": 4, "n_wells": 5}
 
 
 def test_dmso_batch_keeps_exact_hour_exclusion_and_feature_support(

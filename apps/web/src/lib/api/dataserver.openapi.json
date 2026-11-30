@@ -2522,7 +2522,12 @@
           "px^4",
           "px^5",
           "px^6",
-          "px^7"
+          "px^7",
+          "percent",
+          "fraction",
+          "rad",
+          "cells/px\u00b2",
+          "nuclear diameters"
         ],
         "type": "string"
       },
@@ -3487,6 +3492,13 @@
               "enum": [
                 "Intensity",
                 "AreaShape",
+                "RadialDistribution",
+                "Texture",
+                "Colocalization",
+                "Granularity",
+                "Neighbors",
+                "Organization",
+                "Count",
                 "all"
               ],
               "title": "Family",

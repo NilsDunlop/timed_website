@@ -29,9 +29,31 @@ CELL_AREA = "Cell_AreaShape_Area_None"
 CELL_SOLIDITY = "Cell_AreaShape_Solidity_None"
 NUCLEUS_ECCENTRICITY = "Nuc_AreaShape_Eccentricity_None"
 GOLGI_AREA = "Golgi_AreaShape_Area_Golgi"
+RADIAL_RING = "Cell_RadialDistribution_FracAtD_DNA_1"
+RADIAL_MOMENT = "Nuc_RadialDistribution_ZernikeMagnitude11_DNA"
+TEXTURE_OFFSET3 = "Cyto_Texture_AngularSecondMoment_Actin_3"
+TEXTURE_OFFSET5 = "Cyto_Texture_AngularSecondMoment_Actin_5"
+PEARSON = "Cell_Colocalization_Pearson_ActinGolgi"
+MANDERS = "Cell_Colocalization_Manders1_ActinGolgi"
+GRANULARITY = "Cell_Granularity_Spectrum_Actin_1"
+NEIGHBOR_COUNT = "Cell_Neighbors_WithinRadiusCount_None_100"
+PERINUCLEAR_GOLGI = "Golgi_Organization_PerinuclearFraction_Golgi"
+GOLGI_FRAGMENTS = "Golgi_Count_Fragments_Golgi"
 _SHAPE_VALUES = {
     1: {CELL_AREA: 1234.0, CELL_SOLIDITY: 0.8125, NUCLEUS_ECCENTRICITY: 0.625, GOLGI_AREA: 321.0},
     2: {CELL_AREA: 2469.0, CELL_SOLIDITY: 0.9375, NUCLEUS_ECCENTRICITY: 0.75, GOLGI_AREA: 432.0},
+}
+_REMAINING_VALUES = {
+    1: {
+        RADIAL_RING: 0.0625, RADIAL_MOMENT: 0.03125, TEXTURE_OFFSET3: 0.125, TEXTURE_OFFSET5: None,
+        PEARSON: -0.5, MANDERS: 0.25, GRANULARITY: 45.0, NEIGHBOR_COUNT: 3.0,
+        PERINUCLEAR_GOLGI: 0.625, GOLGI_FRAGMENTS: 0.0,
+    },
+    2: {
+        RADIAL_RING: 0.125, RADIAL_MOMENT: 0.0625, TEXTURE_OFFSET3: 0.25, TEXTURE_OFFSET5: 0.0625,
+        PEARSON: 0.25, MANDERS: 0.75, GRANULARITY: 55.0, NEIGHBOR_COUNT: 7.0,
+        PERINUCLEAR_GOLGI: 0.875, GOLGI_FRAGMENTS: 3.0,
+    },
 }
 _PLATE = "test_plate"
 _WELL = "B01"
@@ -39,7 +61,9 @@ _IDENTITY = {
     "featurizer": {"name": "cellprofiler", "version": "1", "declaration_digest": DECLARATION_DIGEST}
 }
 _PROFILE_IDENTITY = {"sources": {"table": {"identity": _IDENTITY}}}
-_FEATURES = tuple(feature.id for feature in INTENSITY_FEATURES) + (EULER_NUMBER, *_SHAPE_VALUES[1])
+_FEATURES = tuple(feature.id for feature in INTENSITY_FEATURES) + (
+    EULER_NUMBER, *_SHAPE_VALUES[1], *_REMAINING_VALUES[1]
+)
 _OBJECT_SCHEMA = pa.schema(
     [
         ("plate", pa.string()),
@@ -67,6 +91,8 @@ def _object_row(
     values[EULER_NUMBER] = -1.0
     shapes = _SHAPE_VALUES[site]
     values.update(shapes if t == 0 and label == 1 else dict.fromkeys(shapes))
+    remaining = _REMAINING_VALUES[site]
+    values.update(remaining if t == 0 and label == 1 else dict.fromkeys(remaining))
     if site == 1 and t == 0 and label == 1:
         values.update(
             {CYTO_ACTIN: 0.4, GOLGI_MEAN: 0.2, ACTIN_SUM: 123.45678, ACTIN_OFFSET: 1.23456}

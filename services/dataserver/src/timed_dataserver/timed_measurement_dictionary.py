@@ -34,6 +34,11 @@ type ValueFormat = Literal[
     "px^5",
     "px^6",
     "px^7",
+    "percent",
+    "fraction",
+    "rad",
+    "cells/px²",
+    "nuclear diameters",
 ]
 type Parameter = int | float | str
 
@@ -62,7 +67,7 @@ class FeatureDescriptor:
                 return False
         except OverflowError:
             return False
-        if self.format == "scaled":
+        if self.family == "Intensity" and self.format == "scaled":
             return 0 <= value <= 1
         if self.format in ("integrated", "distance"):
             return value >= 0
@@ -110,7 +115,8 @@ _INTENSITY_UNITS = {
     "distance": "px",
 }
 
-_AREA_SHAPE_FORMATS: dict[str, ValueFormat] = {
+_FORMATS_BY_UNIT: dict[str, ValueFormat] = {
+    "fixed-scale intensity (pixels / divisor, in [0, 1])": "scaled",
     "px²": "area",
     "px": "distance",
     "dimensionless": "number",
@@ -121,6 +127,11 @@ _AREA_SHAPE_FORMATS: dict[str, ValueFormat] = {
     "px^5": "px^5",
     "px^6": "px^6",
     "px^7": "px^7",
+    "percent": "percent",
+    "fraction": "fraction",
+    "rad": "rad",
+    "cells/px²": "cells/px²",
+    "nuclear diameters": "nuclear diameters",
 }
 _AREA_SHAPE_STATS = {
     "Area": ("Size", "Area"),
@@ -155,6 +166,58 @@ _SHAPE_DESCRIPTOR_LABELS = {
     "InertiaTensorEigenvalues": "Inertia tensor eigenvalue",
     "Zernike": "Zernike shape moment",
 }
+_RING_LABELS = {
+    "FracAtD": "Signal fraction",
+    "MeanFrac": "Mean fractional intensity",
+    "RadialCV": "Radial coefficient of variation",
+}
+_TEXTURE_LABELS = {
+    "AngularSecondMoment": "Angular second moment",
+    "Contrast": "Contrast",
+    "Correlation": "Correlation",
+    "DifferenceEntropy": "Difference entropy",
+    "DifferenceVariance": "Difference variance",
+    "Entropy": "Entropy",
+    "InfoMeas1": "Information measure 1",
+    "InfoMeas2": "Information measure 2",
+    "InverseDifferenceMoment": "Inverse difference moment",
+    "SumAverage": "Sum average",
+    "SumEntropy": "Sum entropy",
+    "SumVariance": "Sum variance",
+    "Variance": "Variance",
+}
+_COLOCALIZATION_LABELS = {
+    "Pearson": ("Correlation", "Pearson correlation"),
+    "Overlap": ("Overlap", "Overlap coefficient"),
+    "Manders1": ("Directional coefficients", "Manders 1"),
+    "Manders2": ("Directional coefficients", "Manders 2"),
+    "RWC1": ("Directional coefficients", "RWC1"),
+    "RWC2": ("Directional coefficients", "RWC2"),
+    "K1": ("Directional coefficients", "K1 coefficient"),
+    "K2": ("Directional coefficients", "K2 coefficient"),
+    "Slope": ("Directional coefficients", "Slope"),
+}
+_SIGNAL_PAIRS = {
+    "ActinDNA": "Actin / DNA",
+    "ActinGolgi": "Actin / Golgi",
+    "GolgiDNA": "Golgi / DNA",
+}
+_NEIGHBOR_LABELS = {
+    "TouchingCount": ("Contact", "Touching cell count"),
+    "PercentTouching": ("Contact", "Boundary touching another cell"),
+    "FirstClosestDistance": ("Centroid distances", "Closest centroid distance"),
+    "SecondClosestDistance": ("Centroid distances", "Second-closest centroid distance"),
+    "MeanThreeClosestDistance": ("Centroid distances", "Mean distance to three closest centroids"),
+    "AngleBetweenNeighbors": ("Centroid distances", "Angle between the two closest centroids"),
+    "WithinRadiusCount": ("Local density", "Centroid count within"),
+    "Density": ("Local density", "Centroid density within"),
+}
+_ORGANIZATION_LABELS = {
+    "CentroidNucleusDistance": "Golgi centroid–nucleus distance",
+    "RadiusOfGyration": "Golgi radius of gyration",
+    "PerinuclearFraction": "Perinuclear Golgi signal fraction",
+    "NucleusAreaRatio": "Golgi-to-nucleus area ratio",
+}
 
 
 def _area_shape_label(statistic: str) -> tuple[str, str]:
@@ -165,12 +228,67 @@ def _area_shape_label(statistic: str) -> tuple[str, str]:
     return "Shape descriptors", f"{_SHAPE_DESCRIPTOR_LABELS[name]} ({indexes})"
 
 
+def _label_and_parameters(
+    family: str,
+    statistic: str,
+    indices: list[str],
+    parameters: dict[str, Parameter],
+) -> tuple[str, str]:
+    settings = _METADATA["parameters"]
+    match family:
+        case "AreaShape":
+            return _area_shape_label(statistic)
+        case "RadialDistribution":
+            if statistic in _RING_LABELS:
+                ring, rings = int(indices[0]), settings["radial_bins"]
+                parameters.update(ring=ring, rings=rings)
+                if statistic == "RadialCV":
+                    parameters["sectors"] = settings["radial_wedges"]
+                return "Rings", f"{_RING_LABELS[statistic]} · ring {ring} of {rings}"
+            order, repetition = map(int, statistic.removeprefix("ZernikeMagnitude"))
+            parameters.update(order=order, repetition=repetition)
+            return "Intensity-weighted moments", f"Zernike magnitude ({order}, {repetition})"
+        case "Texture":
+            offset = int(indices[0])
+            parameters.update(offset_px=offset, gray_levels=settings["gray_levels"])
+            return "Haralick texture", f"{_TEXTURE_LABELS[statistic]} · {offset} px"
+        case "Colocalization":
+            parameters["threshold_percent_where_used"] = settings[
+                "colocalization_threshold_percent"
+            ]
+            return _COLOCALIZATION_LABELS[statistic]
+        case "Granularity":
+            step = int(indices[0])
+            parameters.update(
+                step=step,
+                steps=settings["granularity_steps"],
+                subsample=settings["granularity_subsample"],
+                background_sample=settings["granularity_background_sample"],
+                element_radius=settings["granularity_element_radius"],
+            )
+            return "Granularity spectrum", f"Granularity spectrum · step {step}"
+        case "Neighbors":
+            subgroup, label = _NEIGHBOR_LABELS[statistic]
+            if indices:
+                radius = int(indices[0])
+                parameters["radius_px"] = radius
+                label = f"{label} {radius} px"
+            return subgroup, label
+        case "Organization":
+            return "Golgi positioning and spread", _ORGANIZATION_LABELS[statistic]
+        case "Count":
+            return "Golgi fragments", "Golgi fragment count"
+        case _:
+            raise ValueError(f"Unknown measurement family: {family}")
+
+
 def _describe(feature: str, declared_unit: str, definition: str) -> FeatureDescriptor:
-    region, family, statistic, *suffix = feature.split("_")
+    region, family, statistic, raw_signal, *indices = feature.split("_")
     compartment, target, mask = _COMPARTMENTS[region]
-    signal = suffix[0] if suffix else ""
-    if family == "AreaShape":
-        subgroup, label = _area_shape_label(statistic)
+    signal = _SIGNAL_PAIRS[raw_signal] if family == "Colocalization" else raw_signal
+    if family != "Intensity":
+        parameters: dict[str, Parameter] = {"mask": mask}
+        subgroup, label = _label_and_parameters(family, statistic, indices, parameters)
         return FeatureDescriptor(
             feature,
             family,
@@ -183,29 +301,13 @@ def _describe(feature: str, declared_unit: str, definition: str) -> FeatureDescr
             definition,
             target,
             target,
-            _AREA_SHAPE_FORMATS[declared_unit],
-            {"mask": mask},
-        )
-    if family != "Intensity":
-        return FeatureDescriptor(
-            feature,
-            family,
-            "",
-            statistic,
-            compartment,
-            signal,
-            statistic,
-            declared_unit,
-            definition,
-            None,
-            None,
-            "number",
-            {},
+            _FORMATS_BY_UNIT[declared_unit],
+            parameters,
         )
 
     label, subgroup, format = _INTENSITY_STATS[statistic]
     settings = _METADATA["parameters"]
-    parameters: dict[str, Parameter] = {
+    parameters = {
         "pixels": settings["pixels"][signal],
         "divisor": int(settings["divisors"][signal]),
         "wavelength_nm": _WAVELENGTH_NM[signal],
@@ -253,3 +355,20 @@ AREA_SHAPE_FEATURES = tuple(
     for feature in FEATURES_BY_ID.values()
     if feature.family == "AreaShape" and feature.subgroup == group
 )
+
+FEATURE_FAMILIES = {
+    "Intensity": INTENSITY_FEATURES,
+    "AreaShape": AREA_SHAPE_FEATURES,
+    **{
+        family: tuple(feature for feature in FEATURES_BY_ID.values() if feature.family == family)
+        for family in (
+            "RadialDistribution",
+            "Texture",
+            "Colocalization",
+            "Granularity",
+            "Neighbors",
+            "Organization",
+            "Count",
+        )
+    },
+}

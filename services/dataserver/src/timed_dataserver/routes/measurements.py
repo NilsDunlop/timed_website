@@ -39,7 +39,7 @@ from ..omezarr import OmeZarrError, timed_field_geometry
 from ..readers import open_reader
 from ..readers.base import MaskField
 from ..readers.timed import TIMED_PRODUCTION_MODEL, TimedCollectionReader, TimedMaskPlane
-from ..timed_measurement_dictionary import AREA_SHAPE_FEATURES, FEATURES_BY_ID, INTENSITY_FEATURES
+from ..timed_measurement_dictionary import FEATURE_FAMILIES, FEATURES_BY_ID
 from ..timed_measurements import (
     ACTIN,
     DNA,
@@ -77,7 +77,18 @@ ProfileProduct = Annotated[
     Query(description="Read well values or the published hourly DMSO reference"),
 ]
 CatalogueFamily = Annotated[
-    Literal["Intensity", "AreaShape", "all"],
+    Literal[
+        "Intensity",
+        "AreaShape",
+        "RadialDistribution",
+        "Texture",
+        "Colocalization",
+        "Granularity",
+        "Neighbors",
+        "Organization",
+        "Count",
+        "all",
+    ],
     Query(description="Measurement families to describe"),
 ]
 WellScope = Annotated[
@@ -359,24 +370,24 @@ def _catalogue(target: _Target | None, family: CatalogueFamily) -> MeasurementCa
     objects = product.features if product else frozenset()
     references = dmso.features if dmso and dmso.features is not None else frozenset()
     covered = wells | objects | references
-    families = {"Intensity": INTENSITY_FEATURES, "AreaShape": AREA_SHAPE_FEATURES}
-    requested = families.values() if family == "all" else (families[family],)
-    descriptors = [
-        descriptor
-        for group in requested
-        if any(descriptor.id in covered for descriptor in group)
-        for descriptor in group
-    ]
+    requested = FEATURE_FAMILIES if family == "all" else (family,)
+    descriptors = []
+    for name in requested:
+        group = FEATURE_FAMILIES[name]
+        available = [descriptor for descriptor in group if descriptor.id in covered]
+        if available:
+            descriptors.extend(group if name in ("Intensity", "AreaShape") else available)
     reference_coverage_known = dmso is None or dmso.features is not None
     if reference_coverage_known and not any(item.id in references for item in descriptors):
         dmso = None
+    combined_reference = family == "all" and dmso is not None
     features = [
         CatalogueFeature(
             **asdict(descriptor),
             well=descriptor.id in wells,
             object=descriptor.id in objects,
             dmso=descriptor.id in references
-            if descriptor.family == "AreaShape" and reference_coverage_known
+            if reference_coverage_known and (descriptor.family != "Intensity" or combined_reference)
             else None,
         )
         for descriptor in descriptors
