@@ -1532,6 +1532,99 @@ const { title } = Astro.props;
     max-inline-size: 100%;
   }
 
+  .measurement-pin-open.secondary {
+    flex: none;
+    padding: 0.3rem 0.5rem;
+    white-space: nowrap;
+  }
+
+  .measurement-pin-row.secondary {
+    padding: 0.15rem 0.35rem;
+    min-height: 1.5rem;
+    font-size: 0.78rem;
+  }
+
+  .measurement-pins-dialog {
+    inline-size: min(34rem, calc(100% - 1.5rem));
+    max-block-size: min(40rem, calc(100dvh - 1.5rem));
+    overflow: auto;
+    margin: auto;
+    padding: 0.85rem;
+    border: 1px solid #a8baa8;
+    border-radius: 0.45rem;
+    color: inherit;
+    background: #fafcf9;
+  }
+
+  .measurement-pins-dialog::backdrop {
+    background: #16291b66;
+  }
+
+  .measurement-pins-dialog > * {
+    margin-block: 0.4rem;
+  }
+
+  .measurement-pin-input {
+    display: grid;
+    gap: 0.2rem;
+  }
+
+  .measurement-pin-suggestions,
+  .measurement-pin-draft {
+    list-style: none;
+    margin-inline: 0;
+    padding: 0;
+    border: 1px solid #d5dfd3;
+    border-radius: 0.3rem;
+  }
+
+  .measurement-pin-suggestions {
+    max-block-size: 13rem;
+    overflow-y: auto;
+  }
+
+  .measurement-pin-suggestions > li,
+  .measurement-pin-draft > li {
+    padding: 0.35rem 0.5rem;
+  }
+
+  .measurement-pin-suggestions > li {
+    cursor: pointer;
+  }
+
+  .measurement-pin-suggestions > li:hover,
+  .measurement-pin-suggestions > li[aria-selected="true"] {
+    background: #e7efe6;
+  }
+
+  .measurement-pin-draft > li {
+    display: flex;
+    align-items: start;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .measurement-pin-draft > li + li {
+    border-block-start: 1px solid #d5dfd3;
+  }
+
+  .measurement-pin-label {
+    flex: 1 1 12rem;
+    min-inline-size: 0;
+    display: grid;
+    overflow-wrap: anywhere;
+  }
+
+  .measurement-pin-label span,
+  .measurement-pin-label code {
+    font-size: 0.8rem;
+  }
+
+  .measurement-pin-item-actions {
+    display: flex;
+    gap: 0.25rem;
+  }
+
   .intensity-column-heading {
     display: inline-flex;
     align-items: center;

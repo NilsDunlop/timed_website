@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { ViewerSourceState } from "../../lib/viewerSources";
+import MeasurementPins from "./MeasurementPins";
 import {
   INTENSITY_BLOCK_SIZE,
   INTENSITY_COMPARTMENTS,
@@ -8,7 +9,7 @@ import {
   measurementSignalLabel,
   type IntensityFeature,
   type IntensityMeasurements,
-  type MeasurementFamily,
+  type MeasurementView,
   type NumericColumn,
   type NumericMeasure,
   type NumericOperation,
@@ -129,13 +130,14 @@ function ValueCell({ column, letter, value, difference }: {
   );
 }
 
-function FeatureRow({ feature, index, panes, hasDmso, columnCount, table }: {
+function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemovePin }: {
   feature: IntensityFeature;
   index: number;
   panes: readonly PaneReadings[];
   hasDmso: boolean;
   columnCount: number;
   table: IntensityMeasurements;
+  onRemovePin: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailId = useId();
@@ -149,6 +151,7 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table }: {
     ? differenceValue(table.differenceReading("object", feature), feature, "well") : undefined;
   const wellDifference = showDifferences && table.numeric.well.measure === "difference"
     ? differenceValue(table.differenceReading("well", feature), feature, "DMSO") : undefined;
+  const pinned = table.pinnedIds.has(feature.id);
   return (
     <>
       <tr data-feature-id={feature.id} data-testid={`measurement-feature-${feature.id}`}
@@ -192,6 +195,14 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table }: {
               <div>
                 <strong>Description</strong>
                 <p>{description}</p>
+                <button type="button" className="secondary measurement-pin-row"
+                  aria-label={`${pinned ? "Remove pin" : "Pin feature"} ${feature.id}`}
+                  onClick={() => {
+                    if (pinned && table.family === "Pinned") onRemovePin();
+                    table.togglePin(feature);
+                  }}>
+                  {pinned ? "Remove pin" : "Pin feature"}
+                </button>
               </div>
               <div>
                 <strong>Contributors</strong>
@@ -374,6 +385,11 @@ const NUMERIC_UNITS: Record<NumericUnitFilter, string> = {
   "px^5": "px⁵",
   "px^6": "px⁶",
   "px^7": "px⁷",
+  percent: "Percentage (%)",
+  fraction: "Fraction",
+  rad: "Angle (rad)",
+  "cells/px²": "Density (cells/px²)",
+  "nuclear diameters": "Distance (nuclear diameters)",
 };
 
 const RAW_ORDERS = {
@@ -434,8 +450,9 @@ function NumericFilter({
   const available = { well: numeric.wellAvailable, dmso: numeric.dmsoAvailable, object: numeric.objectAvailable }[column];
   const differenceAvailable = column === "well" ? numeric.wellDifferenceAvailable : numeric.objectDifferenceAvailable;
   const measures = column === "dmso" ? undefined : NUMERIC_MEASURES[column];
-  const differenceReason = column === "well" ? "Difference from DMSO requires an hourly DMSO reference for this pane."
-    : "Difference from well requires a well profile for this pane.";
+  const differenceReason = column === "well"
+    ? "Difference from DMSO requires a well median and an hourly DMSO reference for the same feature."
+    : "Difference from well requires a well profile for a selected-object feature in this pane.";
   const [draft, setDraft] = useState({
     minimum: "", maximum: "", order: "feature" as NumericOrder, unit: "all" as NumericUnitFilter, measure: "raw" as NumericMeasure,
   });
@@ -601,13 +618,14 @@ function ariaSort(order: NumericOrder) {
 export default function IntensityMeasurementsPanel({ sources, table, displayedTime, timeCount }: Props) {
   const scrollRegion = useRef<HTMLDivElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
+  const pinButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchId = useId();
   const dmsoHelpId = useId();
   const [searchOpen, setSearchOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const { rows, showFeatures, family, families, filter, filterKey, totalFeatures, activeSource, current, selected, numeric, hasDmso } = table;
-  const showFamilies = families.length > 1 || family !== "Intensity";
+  const showFamilies = families.length > 2 || family !== "Intensity" || table.pins.length > 0;
 
   useLayoutEffect(() => {
     if (scrollRegion.current) scrollRegion.current.scrollTop = 0;
@@ -686,7 +704,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
         activeCatalogue?.object_status === "unsupported") && (
         <p role="status">This source includes an unsupported measurement export.</p>
       )}
-      {totalFeatures > 0 && (
+      {(totalFeatures > 0 || family === "Pinned") && (
         <>
           <form className="intensity-table-heading" onSubmit={(event) => {
             event.preventDefault();
@@ -708,7 +726,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                 <label className="intensity-family">
                   <span className="visually-hidden">Measurement family</span>
                   <select value={family} onChange={(event) => {
-                    table.selectFamily(event.target.value as MeasurementFamily);
+                    table.selectFamily(event.target.value as MeasurementView);
                     setSearchOpen(false);
                   }}>
                     {families.map((name) => <option key={name}>{name}</option>)}
@@ -748,6 +766,10 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                     numeric.unit === "all" ? null : NUMERIC_UNITS[numeric.unit], numericScope].filter(Boolean).join(" · ")}
                 </p>
               ))}
+              {(family === "All families" || family === "Pinned") &&
+                [numeric.well, numeric.object].some(({ measure, order }) => measure === "difference" && order !== "feature") && (
+                <p>Ranks raw differences within the selected unit.</p>
+              )}
               {selectionText && (
                 <p data-testid="measurement-inspection" role="status"
                   aria-label={primaryNucleus != null ? `${pane}Cell ${label} · assigned primary nucleus ${primaryNucleus}` : undefined}>
@@ -765,6 +787,10 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                 {!searchOpen && <span className="intensity-search-icon" aria-hidden="true" />}
                 {searchOpen ? "Apply filter" : "Find feature"}
               </button>
+              {!searchOpen && (
+                <MeasurementPins buttonRef={pinButton} catalogue={table.catalogueFeatures}
+                  pins={table.pins} applyPins={table.applyPins} />
+              )}
             </div>
           </form>
           {comparing && (
@@ -834,11 +860,15 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                   }));
                   return (
                     <FeatureRow key={feature.id} feature={feature} index={index} panes={panes} hasDmso={hasDmso}
-                      columnCount={columnCount} table={table} />
+                      columnCount={columnCount} table={table} onRemovePin={() => {
+                        (pinButton.current ?? findButton.current)?.focus({ preventScroll: true });
+                      }} />
                   );
                 })}
                 {rows.length === 0 && !numericLoading && !numericError &&
-                  <tr><td colSpan={columnCount}>No matching features</td></tr>}
+                  <tr><td colSpan={columnCount}>
+                    {family === "Pinned" && !totalFeatures ? "No features pinned" : "No matching features"}
+                  </td></tr>}
               </tbody>
             </table>
           </div>

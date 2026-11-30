@@ -2821,3 +2821,209 @@ test("TIMED AreaShape keeps the cell pick and ranks only comparable geometry uni
   expect(geometry).toHaveLength(1);
   await disconnect(page);
 });
+
+test("TIMED exposes the remaining families with their parameters and frame-local readings", async ({ page }) => {
+  const geometry = measurementRequests(page, "inspect");
+  const wells = measurementRequests(page, "well-block");
+  const objects = measurementRequests(page, "object-block");
+  const panel = await openTimedMeasurements(page);
+  const family = panel.getByRole("combobox", { name: "Measurement family" });
+  await expect(family).toHaveValue("Intensity");
+  await expect(measurementRow(panel, ACTIN_COLUMN).getByTestId("measurement-well-A")).toHaveText("0.7500");
+  const initialWells = wells.length;
+  await family.selectOption({ label: "All families" });
+  await expect(panel.getByRole("table", { name: "All families" })).toBeVisible();
+  expect(await panel.locator("tbody tr[data-feature-id]").count()).toBeGreaterThan(479);
+  expect(wells.length - initialWells).toBeLessThanOrEqual(1);
+  expect(geometry).toHaveLength(0);
+
+  const frame = page.locator(".canvas-frame").first();
+  await inspect(panel, "cell");
+  await clickField(frame.locator("canvas").first(), 84, 56);
+  const selection = panel.getByTestId("measurement-inspection");
+  await expect(selection).toHaveText("Cell 1 · Nucleus 1");
+
+  const cases = [
+    { family: "RadialDistribution", id: "Cell_RadialDistribution_FracAtD_DNA_1", label: /ring 1 of 4/i, value: "0.0625" },
+    { family: "Texture", id: "Cyto_Texture_AngularSecondMoment_Actin_5", label: /5 px/, value: "No value" },
+    { family: "Colocalization", id: "Cell_Colocalization_Pearson_ActinGolgi", label: /Actin \/ Golgi/, value: "-0.5000" },
+    { family: "Granularity", id: "Cell_Granularity_Spectrum_Actin_1", label: /step 1/i, value: "45.0000" },
+    { family: "Neighbors", id: "Cell_Neighbors_WithinRadiusCount_None_100", label: /100 px/, value: "3" },
+    { family: "Organization", id: "Golgi_Organization_PerinuclearFraction_Golgi", label: /perinuclear/i, value: "0.6250" },
+    { family: "Count", id: "Golgi_Count_Fragments_Golgi", label: /fragment/i, value: "0" },
+  ];
+  for (const item of cases) {
+    await family.selectOption({ label: item.family });
+    await expect(panel.getByRole("table", { name: item.family })).toBeVisible();
+    const reading = measurementRow(panel, item.id);
+    await expect(reading).toContainText(item.label);
+    await expect(reading.getByTestId("measurement-object")).toHaveText(item.value);
+    await expect(selection).toHaveText("Cell 1 · Nucleus 1");
+    await expect(frame).toHaveAttribute("data-measurement-outline", "1");
+  }
+  const fragments = measurementRow(panel, "Golgi_Count_Fragments_Golgi");
+  await expect(fragments.getByTestId("measurement-well-A")).toHaveText("1.5");
+  await descriptionButton(panel, "Golgi_Count_Fragments_Golgi").press("Enter");
+  await expect(measurementDetails(panel, "Golgi_Count_Fragments_Golgi").getByTestId("measurement-count-A"))
+    .toContainText("2 objects");
+
+  await family.selectOption({ label: "Texture" });
+  const texture3 = measurementRow(panel, "Cyto_Texture_AngularSecondMoment_Actin_3");
+  await expect(texture3).toContainText(/3 px/);
+  await expect(texture3.getByTestId("measurement-object")).toHaveText("0.1250");
+  await family.selectOption({ label: "RadialDistribution" });
+  const moment = measurementRow(panel, "Nuc_RadialDistribution_ZernikeMagnitude11_DNA");
+  await expect(moment).toContainText(/\(1, 1\)/);
+  await expect(moment.getByTestId("measurement-object")).toHaveText("0.0313");
+
+  await family.selectOption({ label: "Colocalization" });
+  const manders = measurementRow(panel, "Cell_Colocalization_Manders1_ActinGolgi");
+  await expect(manders).toContainText(/Actin \/ Golgi/);
+  await expect(manders.getByTestId("measurement-object")).toHaveText("0.2500");
+  const signal = columnFilter(panel, "Signal");
+  for (const excluded of ["Actin", "Golgi"]) {
+    await signal.trigger.click();
+    await signal.dialog.getByRole("button", { name: "Select all", exact: true }).click();
+    await signal.dialog.getByRole("checkbox", { name: excluded, exact: true }).uncheck();
+    await signal.dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(manders).toBeVisible();
+    await expect(manders.getByTestId("measurement-object")).toHaveText("0.2500");
+  }
+  expect(geometry).toHaveLength(1);
+  expect(new Set(objects.map((query) => query.get("selection"))).size).toBe(1);
+  expect([...wells, ...objects].every((query) => blockIds(query).length <= 25)).toBe(true);
+  await page.getByTestId("time-slider").press("ArrowRight");
+  await expect(page.getByTestId("displayed-time")).toHaveText("t 2 / 6");
+  await expect(selection).toHaveCount(0);
+  await expect(frame).not.toHaveAttribute("data-measurement-outline");
+  await expect(manders.getByTestId("measurement-object")).toHaveText("—");
+  await disconnect(page);
+});
+
+test("TIMED keeps ordered cross-family pins through ambiguity, pane changes and frames", async ({ page }) => {
+  const solidity = "Cell_AreaShape_Solidity_None";
+  const eccentricity = "Nuc_AreaShape_Eccentricity_None";
+  const geometry = measurementRequests(page, "inspect");
+  await page.route("**/measurements/catalogue?**", async (route) => {
+    const response = await route.fetch();
+    const query = new URL(route.request().url()).searchParams;
+    const catalogue = await response.json();
+    if (query.get("site") === "2") {
+      catalogue.features = catalogue.features.filter((feature: { id: string }) => feature.id !== solidity);
+    }
+    await route.fulfill({ response, json: catalogue });
+  });
+  const panel = await openIntensityComparison(page);
+  const family = panel.getByRole("combobox", { name: "Measurement family" });
+  const frame = page.getByTestId("comparison-view").locator(".canvas-frame").first();
+  await inspect(panel, "cell");
+  await clickField(frame.locator("canvas").first(), 84, 56);
+  const selection = panel.getByTestId("measurement-inspection");
+  await expect(selection).toHaveText(/Cell 1 · Nucleus 1/);
+
+  const pin = panel.getByRole("button", { name: "Pin features", exact: true });
+  const editor = panel.getByRole("dialog", { name: "Pin features", exact: true });
+  const input = editor.getByRole("combobox", { name: "Names or export IDs", exact: true });
+  const apply = editor.getByRole("button", { name: "Apply pins", exact: true });
+  await pin.click();
+  await input.fill(`${ACTIN_COLUMN}, solidity, unresolved example, ${eccentricity}, ${ACTIN_COLUMN.toLowerCase()},`);
+  await apply.click();
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("alert")).toContainText("solidity");
+  const chooseSolidity = editor.getByRole("option", { name: new RegExp(solidity) });
+  await expect(chooseSolidity).toBeVisible();
+  await chooseSolidity.click();
+  await editor.getByRole("button", { name: "Remove unresolved unresolved example", exact: true }).click();
+  await apply.click();
+  await expect(editor).toBeHidden();
+  const pinned = panel.getByRole("table", { name: "Pinned", exact: true });
+  const pinOrder = () => pinned.locator("tbody tr[data-feature-id]").evaluateAll(
+    (rows) => rows.map((row) => row.getAttribute("data-feature-id")),
+  );
+  const expected = [ACTIN_COLUMN, solidity, eccentricity];
+  await expect.poll(pinOrder).toEqual(expected);
+  await expect(measurementRow(panel, solidity).getByTestId("measurement-object")).toHaveText("0.8125");
+  await expect(measurementRow(panel, solidity).getByTestId("measurement-well-B")).toHaveText(/No column|Unavailable/);
+  await expect(measurementRow(panel, eccentricity).getByTestId("measurement-object")).toHaveText("0.6250");
+
+  await family.selectOption({ label: "Intensity" });
+  await family.selectOption({ label: "Pinned" });
+  await expect.poll(pinOrder).toEqual(expected);
+  await expect(frame).toHaveAttribute("data-measurement-outline", "1");
+  await panel.getByRole("button", { name: "Pane B", exact: true }).click();
+  await expect.poll(pinOrder).toEqual(expected);
+  await expect(selection).toHaveCount(0);
+  await page.getByTestId("time-slider").press("ArrowRight");
+  await expect(page.getByTestId("displayed-time")).toHaveText("t 2 / 6");
+  await expect.poll(pinOrder).toEqual(expected);
+  expect(geometry).toHaveLength(1);
+
+  await pin.click();
+  await input.fill('"Cell Zernike shape moment (0, 0)"');
+  const momentId = "Cell_AreaShape_Zernike00_None";
+  const moment = editor.getByRole("option", { name: new RegExp(momentId) });
+  await expect(moment).toBeVisible();
+  await input.press("ArrowDown");
+  await expect(moment).toHaveAttribute("aria-selected", "true");
+  await input.press("Enter");
+  await expect(editor.getByRole("button", { name: `Remove pin ${momentId}`, exact: true })).toBeVisible();
+  await input.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(pin).toBeFocused();
+  await expect.poll(pinOrder).toEqual(expected);
+  await pin.click();
+  await editor.getByRole("button", { name: `Remove pin ${solidity}`, exact: true }).click();
+  await apply.click();
+  await expect.poll(pinOrder).toEqual([ACTIN_COLUMN, eccentricity]);
+  await pin.click();
+  await editor.getByRole("button", { name: "Clear pins", exact: true }).click();
+  await apply.click();
+  await expect(panel.getByRole("table", { name: "Intensity", exact: true })).toBeVisible();
+  await disconnect(page);
+});
+
+test("TIMED hides unsupported references and disables differences without a shared feature", async ({ page }) => {
+  const area = "Cell_AreaShape_Area_None";
+  const references = measurementRequests(page, "well-block", "dmso");
+  await page.route("**/measurements/catalogue?**", async (route) => {
+    const response = await route.fetch();
+    const catalogue = await response.json();
+    const features = catalogue.features.map((feature: { id: string }) => ({
+      ...feature,
+      well: feature.id === ACTIN_COLUMN,
+      object: feature.id === DNA_COLUMN,
+      dmso: feature.id === area,
+    }));
+    await route.fulfill({ response, json: { ...catalogue, dmso_scope: DMSO_EXCLUDED_SCOPE, features } });
+  });
+  await page.route(isDmsoBlock, async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    await route.fulfill({ json: dmsoBlock(query, { [area]: dmsoCenter(32.5, 4) }, { status: "missing_column" }) });
+  });
+  const panel = await openTimedMeasurements(page);
+  const family = panel.getByRole("combobox", { name: "Measurement family" });
+  await expect(measurementRow(panel, ACTIN_COLUMN).getByTestId("measurement-well-A")).toHaveText("0.7500");
+  await expect(panel.getByRole("columnheader", { name: "DMSO median", exact: true })).toHaveCount(0);
+  expect(references).toHaveLength(0);
+
+  await inspect(panel, "cell");
+  await clickField(page.locator(".canvas-frame").first().locator("canvas").first(), 84, 56);
+  await expect(measurementRow(panel, DNA_COLUMN).getByTestId("measurement-object")).toHaveText("0.2500");
+  const object = numericFilter(panel, "Selected object");
+  await object.trigger.click();
+  await expect(object.measure.getByRole("option", { name: "Difference from well" })).toHaveJSProperty("disabled", true);
+  await object.cancel.click();
+
+  await family.selectOption({ label: "All families" });
+  await expect(panel.getByRole("columnheader", { name: "DMSO median", exact: true })).toBeVisible();
+  const well = numericFilter(panel, "Well median");
+  await well.trigger.click();
+  await expect(well.measure.getByRole("option", { name: "Difference from DMSO" })).toHaveJSProperty("disabled", true);
+  await well.cancel.click();
+  await family.selectOption({ label: "AreaShape" });
+  const areaRow = measurementRow(panel, area);
+  await areaRow.scrollIntoViewIfNeeded();
+  await expect(areaRow.getByTestId("measurement-dmso-A")).toHaveText("32.5");
+  expect(references.flatMap(blockIds)).toEqual([area]);
+  await disconnect(page);
+});
