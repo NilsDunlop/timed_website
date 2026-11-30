@@ -25,13 +25,21 @@ GOLGI_MEAN = "Golgi_Intensity_Mean_Golgi"
 ACTIN_SUM = "Cell_Intensity_Integrated_Actin"
 ACTIN_OFFSET = "Cell_Intensity_MassDisplacement_Actin"
 EULER_NUMBER = "Cell_AreaShape_EulerNumber_None"
+CELL_AREA = "Cell_AreaShape_Area_None"
+CELL_SOLIDITY = "Cell_AreaShape_Solidity_None"
+NUCLEUS_ECCENTRICITY = "Nuc_AreaShape_Eccentricity_None"
+GOLGI_AREA = "Golgi_AreaShape_Area_Golgi"
+_SHAPE_VALUES = {
+    1: {CELL_AREA: 1234.0, CELL_SOLIDITY: 0.8125, NUCLEUS_ECCENTRICITY: 0.625, GOLGI_AREA: 321.0},
+    2: {CELL_AREA: 2469.0, CELL_SOLIDITY: 0.9375, NUCLEUS_ECCENTRICITY: 0.75, GOLGI_AREA: 432.0},
+}
 _PLATE = "test_plate"
 _WELL = "B01"
 _IDENTITY = {
     "featurizer": {"name": "cellprofiler", "version": "1", "declaration_digest": DECLARATION_DIGEST}
 }
 _PROFILE_IDENTITY = {"sources": {"table": {"identity": _IDENTITY}}}
-_FEATURES = tuple(feature.id for feature in INTENSITY_FEATURES) + (EULER_NUMBER,)
+_FEATURES = tuple(feature.id for feature in INTENSITY_FEATURES) + (EULER_NUMBER, *_SHAPE_VALUES[1])
 _OBJECT_SCHEMA = pa.schema(
     [
         ("plate", pa.string()),
@@ -57,6 +65,8 @@ def _object_row(
             value *= 2
         values[descriptor.id] = value
     values[EULER_NUMBER] = -1.0
+    shapes = _SHAPE_VALUES[site]
+    values.update(shapes if t == 0 and label == 1 else dict.fromkeys(shapes))
     if site == 1 and t == 0 and label == 1:
         values.update(
             {CYTO_ACTIN: 0.4, GOLGI_MEAN: 0.2, ACTIN_SUM: 123.45678, ACTIN_OFFSET: 1.23456}

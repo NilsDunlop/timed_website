@@ -4,10 +4,11 @@ import type { ViewerSourceState } from "../../lib/viewerSources";
 import {
   INTENSITY_BLOCK_SIZE,
   INTENSITY_COMPARTMENTS,
-  INTENSITY_SIGNALS,
   intensityCompartment,
+  measurementSignalLabel,
   type IntensityFeature,
   type IntensityMeasurements,
+  type MeasurementFamily,
   type NumericColumn,
   type NumericMeasure,
   type NumericOperation,
@@ -47,13 +48,19 @@ const PRIMARY_NUCLEUS_DNA_DESCRIPTION = "Average DNA intensity (625 nm) across t
   "The value is missing if the cell has no primary nucleus.";
 const DMSO_HELP = "Median of DMSO well medians on this plate at this hour. Each contributing well counts once.";
 
+function formatValue(value: number, feature: IntensityFeature) {
+  const text = value.toFixed(4);
+  return feature.format === "area" || feature.format === "count"
+    ? text.replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1") : text;
+}
+
 function measurementValue(
   reading: { status: string; value?: number | null } | string,
   feature: IntensityFeature,
 ): { text: string; label?: string } {
   if (typeof reading === "string") return { text: unavailable[reading] ?? "—" };
   if (reading.status !== "measured" || reading.value == null) return { text: unavailable[reading.status] ?? "—" };
-  const value = reading.value.toFixed(4);
+  const value = formatValue(reading.value, feature);
   return { text: value, label: `${value} ${feature.unit}` };
 }
 
@@ -99,7 +106,7 @@ function differenceValue(
     return measurementValue(reading, feature);
   }
   const sign = reading.value < 0 ? "−" : reading.value > 0 ? "+" : "";
-  const value = `${sign}${Math.abs(reading.value).toFixed(4)}`;
+  const value = `${sign}${formatValue(Math.abs(reading.value), feature)}`;
   return { text: `${value} vs ${baseline}`, label: `${value} ${feature.unit} vs ${baseline}` };
 }
 
@@ -160,7 +167,7 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table }: {
           <code>{feature.id}</code>
         </th>
         <td>{intensityCompartment(feature)}</td>
-        <td>{feature.signal}</td>
+        <td>{measurementSignalLabel(feature.signal)}</td>
         {panes.map(({ key, letter, well, dmso }) => {
           const control = dmso === undefined ? null : measurementValue(dmso, feature);
           return (
@@ -310,16 +317,17 @@ function HeaderFilter({
 }
 
 function ColumnFilter<Option extends string>({
-  title, options, values, apply,
+  title, options, values, apply, label = (value) => value,
 }: {
   title: string;
   options: readonly Option[];
   values: readonly Option[];
   apply: (values: readonly Option[]) => void;
+  label?: (option: Option) => string;
 }) {
   const [draft, setDraft] = useState(values);
   const active = values.length !== options.length;
-  const summary = active ? (values.length ? `Filtered to ${values.join(", ")}` : "No values selected") : "All values";
+  const summary = active ? (values.length ? `Filtered to ${values.map(label).join(", ")}` : "No values selected") : "All values";
 
   return (
     <HeaderFilter title={title} active={active} summary={summary} start={() => setDraft(values)}>
@@ -337,7 +345,7 @@ function ColumnFilter<Option extends string>({
                   const checked = event.target.checked;
                   setDraft((current) => checked ? [...current, value] : current.filter((item) => item !== value));
                 }} />
-                {value}
+                {label(value)}
               </label>
             ))}
           </fieldset>
@@ -357,7 +365,15 @@ const NUMERIC_UNITS: Record<NumericUnitFilter, string> = {
   scaled: "Scaled intensity",
   integrated: "Integrated intensity × px²",
   distance: "Distance (px)",
-  number: "Number",
+  area: "Area (px²)",
+  number: "Dimensionless",
+  ratio: "Ratio",
+  count: "Count",
+  "px^3": "px³",
+  "px^4": "px⁴",
+  "px^5": "px⁵",
+  "px^6": "px⁶",
+  "px^7": "px⁷",
 };
 
 const RAW_ORDERS = {
@@ -541,7 +557,7 @@ function NumericFilter({
             )}
             <details className="intensity-numeric-range" open={rangeOpen}
               onToggle={(event) => setRangeOpen(event.currentTarget.open)}>
-              <summary>Value range (optional)</summary>
+              <summary>Value range</summary>
               <div className="intensity-numeric-bounds">
                 <label>
                   Minimum
@@ -590,7 +606,8 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
   const dmsoHelpId = useId();
   const [searchOpen, setSearchOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const { rows, showFeatures, filter, filterKey, totalFeatures, activeSource, current, selected, numeric, hasDmso } = table;
+  const { rows, showFeatures, family, families, filter, filterKey, totalFeatures, activeSource, current, selected, numeric, hasDmso } = table;
+  const showFamilies = families.length > 1 || family !== "Intensity";
 
   useLayoutEffect(() => {
     if (scrollRegion.current) scrollRegion.current.scrollTop = 0;
@@ -686,7 +703,18 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             closeSearch();
           }}>
             <div className="intensity-table-context">
-              <h4>Intensity</h4>
+              <h4 className={showFamilies ? "visually-hidden" : undefined}>{family}</h4>
+              {showFamilies && (
+                <label className="intensity-family">
+                  <span className="visually-hidden">Measurement family</span>
+                  <select value={family} onChange={(event) => {
+                    table.selectFamily(event.target.value as MeasurementFamily);
+                    setSearchOpen(false);
+                  }}>
+                    {families.map((name) => <option key={name}>{name}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="intensity-feature-count">
                 <p data-testid="measurement-context" aria-live="polite">
                   {numericLoading ? "Computing numeric results…" : numericError ? numericErrorText
@@ -729,7 +757,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             </div>
             <div className="intensity-search-group" data-open={searchOpen}>
               <label className="intensity-search" hidden={!searchOpen} id={searchId}>
-                <span className="visually-hidden">Filter Intensity features</span>
+                <span className="visually-hidden">Filter {family} features</span>
                 <input ref={searchInput} type="search" value={draft} onChange={(event) => setDraft(event.target.value)} />
               </label>
               <button type="submit" className="secondary intensity-find" ref={findButton}
@@ -751,9 +779,9 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             </div>
           )}
           <div className="intensity-scroll" ref={scrollRegion} tabIndex={0} role="region"
-            aria-label="Intensity measurements" data-testid="measurement-scroll">
+            aria-label={`${family} measurements`} data-testid="measurement-scroll">
             {hasDmso && <span className="visually-hidden" id={dmsoHelpId}>{DMSO_HELP}</span>}
-            <table className="qc-data-table intensity-table" aria-label="Intensity">
+            <table className="qc-data-table intensity-table" aria-label={family}>
               <thead>
                 <tr>
                   <th scope="col">Feature</th>
@@ -762,7 +790,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                       values={table.compartments} apply={table.setCompartments} />
                   </th>
                   <th scope="col" aria-label="Signal">
-                    <ColumnFilter title="Signal" options={INTENSITY_SIGNALS}
+                    <ColumnFilter title="Signal" options={table.signalOptions} label={measurementSignalLabel}
                       values={table.signals} apply={table.setSignals} />
                   </th>
                   {sourceDetails.map(({ source, letter }) => (
@@ -832,7 +860,9 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
               <div><dt>Frame</dt><dd>{displayedTime == null ? "—" : `${displayedTime + 1} of ${timeCount}`}</dd></div>
               <div><dt>Export</dt><dd>CellProfiler v1</dd></div>
               <div><dt>Population</dt><dd>All eligible observations pooled across sites in the well</dd></div>
-              <div><dt>Scale</dt><dd>Scaled intensity is the raw signal divided by 65,535</dd></div>
+              <div><dt>Scale</dt><dd>{family === "Intensity"
+                ? "Scaled intensity is the raw signal divided by 65,535"
+                : "Geometry retains each feature’s exported unit."}</dd></div>
             </dl>
           </details>
         </>

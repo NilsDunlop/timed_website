@@ -179,19 +179,23 @@
             "title": "Definition",
             "type": "string"
           },
+          "dmso": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dmso"
+          },
           "family": {
             "title": "Family",
             "type": "string"
           },
           "format": {
-            "enum": [
-              "scaled",
-              "integrated",
-              "distance",
-              "number"
-            ],
-            "title": "Format",
-            "type": "string"
+            "$ref": "#/components/schemas/ValueFormat"
           },
           "id": {
             "title": "Id",
@@ -2505,6 +2509,23 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValueFormat": {
+        "enum": [
+          "scaled",
+          "integrated",
+          "distance",
+          "number",
+          "area",
+          "ratio",
+          "count",
+          "px^3",
+          "px^4",
+          "px^5",
+          "px^6",
+          "px^7"
+        ],
+        "type": "string"
+      },
       "WellBlockResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3453,6 +3474,23 @@
               "minimum": 0,
               "title": "Site",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Measurement families to describe",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "default": "Intensity",
+              "description": "Measurement families to describe",
+              "enum": [
+                "Intensity",
+                "AreaShape",
+                "all"
+              ],
+              "title": "Family",
+              "type": "string"
             }
           }
         ],

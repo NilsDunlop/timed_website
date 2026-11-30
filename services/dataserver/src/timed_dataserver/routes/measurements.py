@@ -39,7 +39,7 @@ from ..omezarr import OmeZarrError, timed_field_geometry
 from ..readers import open_reader
 from ..readers.base import MaskField
 from ..readers.timed import TIMED_PRODUCTION_MODEL, TimedCollectionReader, TimedMaskPlane
-from ..timed_measurement_dictionary import FEATURES_BY_ID, INTENSITY_FEATURES
+from ..timed_measurement_dictionary import AREA_SHAPE_FEATURES, FEATURES_BY_ID, INTENSITY_FEATURES
 from ..timed_measurements import (
     ACTIN,
     DNA,
@@ -75,6 +75,10 @@ FeatureBlock = Annotated[
 ProfileProduct = Annotated[
     Literal["well", "dmso"],
     Query(description="Read well values or the published hourly DMSO reference"),
+]
+CatalogueFamily = Annotated[
+    Literal["Intensity", "AreaShape", "all"],
+    Query(description="Measurement families to describe"),
 ]
 WellScope = Annotated[
     str | None,
@@ -326,16 +330,18 @@ def _object_product(
     return "absent", None
 
 
-def _target_coverage(partition: ObjectPartition, target: MeasurementTarget) -> bool:
+def _target_coverage(
+    partition: ObjectPartition, target: MeasurementTarget, features: frozenset[str]
+) -> bool:
     if target not in partition.label_targets:
         return False
-    join_targets = {FEATURES_BY_ID[feature].join_target for feature in partition.features}
+    join_targets = {FEATURES_BY_ID[feature].join_target for feature in features}
     return target in join_targets or (
         target == "cell" and "nucleus" in join_targets and partition.nucleus_plan_digest is not None
     )
 
 
-def _catalogue(target: _Target | None) -> MeasurementCatalogueResponse:
+def _catalogue(target: _Target | None, family: CatalogueFamily) -> MeasurementCatalogueResponse:
     if target is None:
         return MeasurementCatalogueResponse(
             features=[],
@@ -349,31 +355,41 @@ def _catalogue(target: _Target | None) -> MeasurementCatalogueResponse:
     profile_status, profile = _profile_product(target)
     dmso = _dmso_product(target)
     object_status, product = _object_product(target, profile)
-    targets: list[MeasurementTarget] = []
-    if product is not None:
-        for kind in ("cell", "nucleus"):
-            if _target_coverage(product, kind) and target.target_plane(product, kind) is not None:
-                targets.append(kind)
     wells = profile.features if profile else frozenset()
     objects = product.features if product else frozenset()
     references = dmso.features if dmso and dmso.features is not None else frozenset()
-    if (
-        dmso
-        and dmso.features is not None
-        and not any(descriptor.id in references for descriptor in INTENSITY_FEATURES)
-    ):
+    covered = wells | objects | references
+    families = {"Intensity": INTENSITY_FEATURES, "AreaShape": AREA_SHAPE_FEATURES}
+    requested = families.values() if family == "all" else (families[family],)
+    descriptors = [
+        descriptor
+        for group in requested
+        if any(descriptor.id in covered for descriptor in group)
+        for descriptor in group
+    ]
+    reference_coverage_known = dmso is None or dmso.features is not None
+    if reference_coverage_known and not any(item.id in references for item in descriptors):
         dmso = None
-    features = []
-    if any(
-        descriptor.id in wells or descriptor.id in objects or descriptor.id in references
-        for descriptor in INTENSITY_FEATURES
-    ):
-        features = [
-            CatalogueFeature(
-                **asdict(descriptor), well=descriptor.id in wells, object=descriptor.id in objects
-            )
-            for descriptor in INTENSITY_FEATURES
-        ]
+    features = [
+        CatalogueFeature(
+            **asdict(descriptor),
+            well=descriptor.id in wells,
+            object=descriptor.id in objects,
+            dmso=descriptor.id in references
+            if descriptor.family == "AreaShape" and reference_coverage_known
+            else None,
+        )
+        for descriptor in descriptors
+    ]
+    targets: list[MeasurementTarget] = []
+    if product is not None:
+        inspection_ids = frozenset(feature.id for feature in features if feature.object)
+        for kind in ("cell", "nucleus"):
+            if (
+                _target_coverage(product, kind, inspection_ids)
+                and target.target_plane(product, kind) is not None
+            ):
+                targets.append(kind)
     return MeasurementCatalogueResponse(
         features=features,
         profile_status=profile_status,
@@ -457,7 +473,7 @@ def _inspect(
         return InspectionResponse(
             status="unsupported" if status == "unsupported" else "unavailable"
         )
-    if not _target_coverage(partition, kind):
+    if not _target_coverage(partition, kind, partition.features):
         return InspectionResponse(status="unavailable")
     plane = target.target_plane(partition, kind) if model == TIMED_PRODUCTION_MODEL else None
     if plane is None:
@@ -528,10 +544,10 @@ async def _timed_target(
     response_model=MeasurementCatalogueResponse,
 )
 async def measurement_catalogue(
-    ctx: Context, dataset_id: str, well: Well, site: Site
+    ctx: Context, dataset_id: str, well: Well, site: Site, family: CatalogueFamily = "Intensity"
 ) -> MeasurementCatalogueResponse:
     target = await _timed_target(ctx, dataset_id, well, site)
-    return await _run_block(lambda: _catalogue(target))
+    return await _run_block(lambda: _catalogue(target, family))
 
 
 @router.get(

@@ -1,6 +1,7 @@
 from collections import Counter
 
 from timed_dataserver.timed_measurement_dictionary import (
+    AREA_SHAPE_FEATURES,
     DECLARATION_DIGEST,
     FEATURES_BY_ID,
     INTENSITY_FEATURES,
@@ -65,6 +66,40 @@ def test_intensity_regions_have_verified_geometry_and_signal_parameters() -> Non
     assert golgi.parameters["otsu_bins"] == 256
 
 
+def test_area_shape_exposes_exact_declaration_units_and_geometry() -> None:
+    assert {feature.id for feature in AREA_SHAPE_FEATURES} == {
+        name for name in FEATURES_BY_ID if "_AreaShape_" in name
+    }
+    assert len(AREA_SHAPE_FEATURES) == 287
+    assert list(dict.fromkeys(feature.subgroup for feature in AREA_SHAPE_FEATURES)) == [
+        "Size",
+        "Shape",
+        "Topology",
+        "Ratios",
+        "Shape descriptors",
+    ]
+    assert Counter(feature.format for feature in AREA_SHAPE_FEATURES) == {
+        "area": 27,
+        "distance": 30,
+        "number": 165,
+        "ratio": 2,
+        "count": 3,
+        "px^3": 6,
+        "px^4": 18,
+        "px^5": 18,
+        "px^6": 12,
+        "px^7": 6,
+    }
+    assert all(
+        feature.join_target == feature.outline
+        == ("nucleus" if feature.id.startswith("Nuc_") else "cell")
+        for feature in AREA_SHAPE_FEATURES
+    )
+    assert FEATURES_BY_ID["Nuc_AreaShape_Eccentricity_None"].signal == "None"
+    assert FEATURES_BY_ID["Golgi_AreaShape_Area_Golgi"].signal == "Golgi"
+    assert FEATURES_BY_ID["Cell_AreaShape_Zernike00_None"].label == "Zernike shape moment (0, 0)"
+
+
 def test_feature_domains_preserve_zero_large_and_signed_values() -> None:
     mean = FEATURES_BY_ID["Cell_Intensity_Mean_Actin"]
     integrated = FEATURES_BY_ID["Cell_Intensity_Integrated_Actin"]
@@ -78,6 +113,8 @@ def test_feature_domains_preserve_zero_large_and_signed_values() -> None:
     for invalid in (None, True, "0.5", float("inf"), float("nan"), 10**1000):
         assert not mean.accepts(invalid)
     area = FEATURES_BY_ID["Golgi_AreaShape_Area_Golgi"]
-    assert area.accepts(2968.5)
-    assert area.join_target is None and area.outline is None
+    assert (area.label, area.unit, area.format) == ("Area", "px²", "area")
+    assert area.accepts(2968.5) and not area.accepts(float("inf"))
+    assert FEATURES_BY_ID["Cell_AreaShape_InertiaTensor01_None"].accepts(-12.5)
+    assert FEATURES_BY_ID["Cell_AreaShape_CentralMoment03_None"].accepts(-1200.0)
     assert FEATURES_BY_ID["Cell_AreaShape_EulerNumber_None"].accepts(-1.5)

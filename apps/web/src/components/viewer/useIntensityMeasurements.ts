@@ -27,18 +27,22 @@ export type InspectionOutline = { data_url: string; bounds: [number, number, num
 
 export { INTENSITY_BLOCK_SIZE };
 export const INTENSITY_COMPARTMENTS = ["Nucleus", "Cell", "Cytoplasm", "Golgi"] as const;
-export const INTENSITY_SIGNALS = ["DNA", "Actin", "Golgi"] as const;
+const MEASUREMENT_SIGNALS = ["DNA", "Actin", "Golgi", "None"] as const;
+const MEASUREMENT_FAMILIES = ["Intensity", "AreaShape"] as const;
 export type IntensityCompartment = (typeof INTENSITY_COMPARTMENTS)[number];
-export type IntensitySignal = (typeof INTENSITY_SIGNALS)[number];
+type MeasurementSignal = (typeof MEASUREMENT_SIGNALS)[number];
+export type MeasurementFamily = (typeof MEASUREMENT_FAMILIES)[number];
 
 const COMPARTMENT_NAMES = { Nuc: "Nucleus", Cell: "Cell", Cyto: "Cytoplasm", Golgi: "Golgi" } as const;
 const DEFAULT_FILTERS: IntensityFilters = {
   compartments: INTENSITY_COMPARTMENTS,
-  signals: INTENSITY_SIGNALS,
+  signals: MEASUREMENT_SIGNALS,
   text: "",
 };
 const OBJECT_GROUP = "selection";
-const UNIT_ORDER = ["scaled", "integrated", "distance", "number"] as const;
+const UNIT_ORDER = [
+  "scaled", "integrated", "distance", "area", "number", "ratio", "count", "px^3", "px^4", "px^5", "px^6", "px^7",
+] as const;
 
 const NUMERIC_COLUMNS = ["well", "dmso", "object"] as const;
 export type NumericColumn = (typeof NUMERIC_COLUMNS)[number];
@@ -57,6 +61,19 @@ type NumericState = Record<NumericColumn, NumericOperation> & {
   unit: NumericUnit;
   unitFilter: NumericUnitFilter;
   objectVisit: symbol | null;
+};
+type BrowseState = {
+  family: MeasurementFamily;
+  filters: IntensityFilters;
+  numeric: NumericState;
+};
+const DEFAULT_BROWSE: BrowseState = {
+  family: "Intensity",
+  filters: DEFAULT_FILTERS,
+  numeric: {
+    unit: "scaled", unitFilter: "all",
+    well: NO_OPERATION, dmso: NO_OPERATION, object: NO_OPERATION, objectVisit: null,
+  },
 };
 
 function hasRange(operation: NumericOperation) {
@@ -99,7 +116,7 @@ function scanStatus(ids: ReadonlySet<string>, values: ReadonlyMap<string, Readin
 
 type IntensityFilters = {
   compartments: readonly IntensityCompartment[];
-  signals: readonly IntensitySignal[];
+  signals: readonly MeasurementSignal[];
   text: string;
 };
 type Reading<Value> = { status: "ready"; value: Value } | { status: "error" };
@@ -124,10 +141,15 @@ type Selection = {
 };
 
 const EMPTY_RESULTS = new Map<never, never>();
+const EMPTY_FEATURES: readonly IntensityFeature[] = [];
 
 export function intensityCompartment(feature: IntensityFeature): string {
   const prefix = feature.id.split("_", 1)[0] as keyof typeof COMPARTMENT_NAMES;
   return COMPARTMENT_NAMES[prefix] ?? feature.compartment;
+}
+
+export function measurementSignalLabel(signal: string) {
+  return signal === "None" ? "No signal" : signal;
 }
 
 function searchKey(text: string) {
@@ -199,7 +221,8 @@ function useRequests<Request, Value>(
 
 async function readCatalogue({ path, query }: SourceField, signal: AbortSignal) {
   const { data, error, response } = await dataServerClient.GET(
-    "/api/datasets/{dataset_id}/measurements/catalogue", { params: { path, query }, signal },
+    "/api/datasets/{dataset_id}/measurements/catalogue",
+    { params: { path, query: { ...query, family: "all" } }, signal },
   );
   const body: unknown = error;
   if (response.status === 404 && body && typeof body === "object" &&
@@ -250,10 +273,27 @@ export function useIntensityMeasurements(
     }
     return result;
   }, [discovery.entries]);
-  const descriptors = useMemo(() => {
-    // Every supported catalogue uses the same canonical Intensity order.
-    return [...catalogues.values()].find((catalogue) => catalogue.features.length)?.features ?? [];
-  }, [catalogues]);
+  const featuresByFamily = useMemo(() => {
+    const groups = new Map<MeasurementFamily, IntensityFeature[]>();
+    const seen = new Set<string>();
+    for (const key of sourceFields.keys()) {
+      for (const feature of catalogues.get(key)?.features ?? []) {
+        const family = feature.family ?? "Intensity";
+        if ((family !== "Intensity" && family !== "AreaShape") || seen.has(feature.id)) continue;
+        const group = groups.get(family) ?? [];
+        group.push(feature);
+        groups.set(family, group);
+        seen.add(feature.id);
+      }
+    }
+    return groups;
+  }, [catalogues, sourceFields]);
+  const families = useMemo(() => MEASUREMENT_FAMILIES.filter((family) => featuresByFamily.has(family)), [featuresByFamily]);
+  const [storedBrowse, setBrowse] = useState<BrowseState>(DEFAULT_BROWSE);
+  const family = families.includes(storedBrowse.family) ? storedBrowse.family : families[0] ?? "Intensity";
+  const browse = storedBrowse.family === family ? storedBrowse : { ...DEFAULT_BROWSE, family };
+  const { filters, numeric: numericState } = browse;
+  const descriptors = featuresByFamily.get(family) ?? EMPTY_FEATURES;
   const featureCoverage = useMemo(() => new Map([...catalogues].map(([key, catalogue]) => [
     key, new Map(catalogue.features.map((feature) => [feature.id, feature])),
   ])), [catalogues]);
@@ -338,12 +378,16 @@ export function useIntensityMeasurements(
     }, () => finish({ status: "error" }));
   }, [clearPick, displayedTime, pickModel, pickScope, sourceFields, target]);
 
-  const [filters, setFilters] = useState<IntensityFilters>(DEFAULT_FILTERS);
   const [viewport, setViewport] = useState<{ key: symbol; ids: string[] }>();
-  const { compartments, signals, text: filter } = filters;
+  const { compartments, text: filter } = filters;
+  const signalOptions = useMemo(() => MEASUREMENT_SIGNALS.filter(
+    (signal) => descriptors.some((feature) => feature.signal === signal),
+  ), [descriptors]);
+  const signals = useMemo(() => signalOptions.filter((signal) => filters.signals.includes(signal)),
+    [filters.signals, signalOptions]);
   const query = searchKey(filter);
   const filterCompartment = compartments.length < INTENSITY_COMPARTMENTS.length;
-  const filterSignal = signals.length < INTENSITY_SIGNALS.length;
+  const filterSignal = signals.length < signalOptions.length;
   const metadataFiltered = filterCompartment || filterSignal || query !== "";
   const candidates = useMemo(() => {
     if (!metadataFiltered) return descriptors;
@@ -354,7 +398,8 @@ export function useIntensityMeasurements(
       if (filterSignal && !signals.some((choice) => choice === feature.signal)) return false;
       if (exactId) return feature.id === exactId;
       if (!terms.length) return true;
-      const text = [feature.id, feature.label, feature.compartment, feature.signal, feature.subgroup].join(" ").toLowerCase();
+      const text = [feature.id, feature.label, feature.compartment, measurementSignalLabel(feature.signal), feature.subgroup]
+        .join(" ").toLowerCase();
       return terms.every((term) => text.includes(term));
     });
   }, [compartments, descriptors, filterCompartment, filterSignal, metadataFiltered, query, signals]);
@@ -363,7 +408,13 @@ export function useIntensityMeasurements(
     if (sameChoices(next.compartments, compartments) && sameChoices(next.signals, signals) &&
       searchKey(next.text) === query) return;
     setViewport(undefined);
-    setFilters(next);
+    setBrowse({ ...browse, filters: next });
+  }
+
+  function selectFamily(next: MeasurementFamily) {
+    if (next === family || !families.includes(next)) return;
+    setViewport(undefined);
+    setBrowse({ ...DEFAULT_BROWSE, family: next });
   }
 
   const wellGroups = useMemo(() => {
@@ -377,25 +428,35 @@ export function useIntensityMeasurements(
     }
     return groups;
   }, [catalogues, displayedTime]);
-  const hasDmso = [...catalogues.values()].some((catalogue) => catalogue.dmso_scope != null);
+  const canReadDmso = useCallback((key: string, id: string) => {
+    const feature = featureCoverage.get(key)?.get(id);
+    return feature !== undefined && feature.dmso !== false;
+  }, [featureCoverage]);
+  const dmsoSources = useMemo(() => [...catalogues.entries()].filter(([key, catalogue]) =>
+    catalogue.dmso_scope != null && descriptors.some(({ id }) => canReadDmso(key, id)),
+  ), [canReadDmso, catalogues, descriptors]);
+  const hasDmso = dmsoSources.length > 0;
   const dmsoGroups = useMemo(() => {
     const groups = new Map<string, { scope: string; cacheKey: string }>();
     if (displayedTime == null) return groups;
-    for (const [key, catalogue] of catalogues) {
+    for (const [key, catalogue] of dmsoSources) {
       const time = catalogue.producer_times[displayedTime];
       if (catalogue.dmso_scope != null && time != null) {
         groups.set(key, { scope: catalogue.dmso_scope, cacheKey: JSON.stringify([catalogue.dmso_scope, time]) });
       }
     }
     return groups;
-  }, [catalogues, displayedTime]);
+  }, [displayedTime, dmsoSources]);
 
   const selected = current?.reading.status === "ready" ? current.reading.value : null;
   const cellPrimaryNucleus = !!current && catalogues.get(current.key)?.cell_primary_nucleus === true;
   const activeSourceKey = activeSource?.readyKey;
   const activeWellGroup = activeSourceKey == null ? undefined : wellGroups.get(activeSourceKey);
   const activeDmsoGroup = activeSourceKey == null ? undefined : dmsoGroups.get(activeSourceKey);
-  const wellAvailable = activeWellGroup !== undefined;
+  const canReadWell = useCallback((feature: IntensityFeature) =>
+    activeSourceKey != null && featureCoverage.get(activeSourceKey)?.get(feature.id)?.well === true,
+  [activeSourceKey, featureCoverage]);
+  const wellAvailable = activeWellGroup !== undefined && descriptors.some(canReadWell);
   const dmsoAvailable = activeDmsoGroup !== undefined;
   const canReadObject = useCallback((feature: IntensityFeature) =>
     !!current && acceptsTarget(feature, current.target, cellPrimaryNucleus) &&
@@ -405,10 +466,6 @@ export function useIntensityMeasurements(
     selected.status === "selected" && !!current && !!pickModel(current.key, current.target) &&
     descriptors.some(canReadObject);
   const objectScope = useMemo(() => Symbol(), [current]);
-  const [numericState, setNumericState] = useState<NumericState>({
-    unit: "scaled", unitFilter: "all",
-    well: NO_OPERATION, dmso: NO_OPERATION, object: NO_OPERATION, objectVisit: null,
-  });
   const wellDifferenceAvailable = wellAvailable && dmsoAvailable;
   const objectDifferenceAvailable = objectAvailable && wellAvailable;
   const wellOperation = wellAvailable && (numericState.well.measure === "raw" || wellDifferenceAvailable)
@@ -426,7 +483,8 @@ export function useIntensityMeasurements(
   const unit = numericActive ? numericState.unit : numericState.unitFilter;
   const unitCounts = useMemo(() => {
     const counts: Record<NumericUnitFilter, number> = {
-      all: candidates.length, scaled: 0, integrated: 0, distance: 0, number: 0,
+      all: candidates.length, scaled: 0, integrated: 0, distance: 0, area: 0, number: 0, ratio: 0, count: 0,
+      "px^3": 0, "px^4": 0, "px^5": 0, "px^6": 0, "px^7": 0,
     };
     for (const { format } of candidates) counts[format]++;
     return counts;
@@ -439,7 +497,7 @@ export function useIntensityMeasurements(
   const viewKey = useMemo(() => Symbol(), [
     unitRows, operations, rankedFrame, rankedSource,
   ]);
-  const filterKey = useMemo(() => ({ filters, operations, unit }), [filters, operations, unit]);
+  const filterKey = useMemo(() => ({ family, filters, operations, unit }), [family, filters, operations, unit]);
   const showFeatures = useCallback((ids: string[]) => {
     setViewport((previous) => previous?.key === viewKey && sameChoices(previous.ids, ids)
       ? previous : { key: viewKey, ids });
@@ -454,17 +512,15 @@ export function useIntensityMeasurements(
     });
   }, [numericActive, unitRows, viewKey, viewport]);
 
-  const canReadWell = useCallback((feature: IntensityFeature) =>
-    activeSourceKey != null && featureCoverage.get(activeSourceKey)?.get(feature.id)?.well === true,
-  [activeSourceKey, featureCoverage]);
   const scanObjectDifference = useObject && objectOperation.measure === "difference";
   const scanWellDifference = useWell && wellOperation.measure === "difference";
   const wellIds = useMemo(() => new Set(unitRows.filter((feature) =>
     canReadWell(feature) && (useWell || (scanObjectDifference && canReadObject(feature))),
   ).map(({ id }) => id)), [canReadObject, canReadWell, scanObjectDifference, unitRows, useWell]);
   const dmsoIds = useMemo(() => new Set(unitRows.filter((feature) =>
-    useDmso || (scanWellDifference && canReadWell(feature)),
-  ).map(({ id }) => id)), [canReadWell, scanWellDifference, unitRows, useDmso]);
+    activeSourceKey != null && canReadDmso(activeSourceKey, feature.id) &&
+    (useDmso || (scanWellDifference && canReadWell(feature))),
+  ).map(({ id }) => id)), [activeSourceKey, canReadDmso, canReadWell, scanWellDifference, unitRows, useDmso]);
   const objectIds = useMemo(() => new Set(useObject
     ? unitRows.filter((feature) => canReadObject(feature) && (!scanObjectDifference || canReadWell(feature)))
       .map(({ id }) => id) : []),
@@ -517,10 +573,11 @@ export function useIntensityMeasurements(
       });
     }
     if (activeSourceKey) add(activeSourceKey, dmsoIds);
-    const visibleIds = visibleFeatures.map(({ id }) => id);
-    for (const key of dmsoGroups.keys()) add(key, visibleIds);
+    for (const key of dmsoGroups.keys()) {
+      add(key, visibleFeatures.filter(({ id }) => canReadDmso(key, id)).map(({ id }) => id));
+    }
     return requests;
-  }, [activeSourceKey, displayedTime, dmsoGroups, dmsoIds, sourceFields, visibleFeatures]);
+  }, [activeSourceKey, canReadDmso, displayedTime, dmsoGroups, dmsoIds, sourceFields, visibleFeatures]);
   const dmso = useMeasurementValues<DmsoRequest, DmsoValue>(wellScope, dmsoRequests, readDmso);
 
   const objectRequests = useMemo(() => {
@@ -608,20 +665,20 @@ export function useIntensityMeasurements(
         if (nextOperations[key].order !== "feature") nextOperations[key] = { ...nextOperations[key], order: "feature" };
       }
     }
-    setNumericState((state) => ({
-      ...state,
-      ...nextOperations,
-      unit: nextUnit,
-      unitFilter: nextUnitFilter,
-      objectVisit: column === "object" ? objectScope : state.objectVisit,
-    }));
+    setBrowse({
+      ...browse,
+      numeric: {
+        ...nextOperations,
+        unit: nextUnit,
+        unitFilter: nextUnitFilter,
+        objectVisit: column === "object" ? objectScope : numericState.objectVisit,
+      },
+    });
   }
 
   function clearUnit() {
     setViewport(undefined);
-    setNumericState((state) => ({
-      ...state, unitFilter: "all", well: NO_OPERATION, dmso: NO_OPERATION, object: NO_OPERATION, objectVisit: null,
-    }));
+    setBrowse({ ...browse, numeric: DEFAULT_BROWSE.numeric });
   }
 
   function clearNumeric(column: NumericColumn) {
@@ -657,6 +714,7 @@ export function useIntensityMeasurements(
   function dmsoReading(source: string, feature: string): DmsoReading {
     const group = dmsoGroups.get(source);
     if (group === undefined) return "unavailable";
+    if (!canReadDmso(source, feature)) return { status: "missing_column" };
     const entry = dmso.readings.get(group.cacheKey)?.get(feature);
     return entry?.status === "ready" ? entry.value ?? "unavailable" : entry?.status ?? "loading";
   }
@@ -695,7 +753,7 @@ export function useIntensityMeasurements(
   }
 
   return {
-    activeSource, available, catalogues, compartments, current, failed, filter, filterKey,
+    activeSource, available, catalogues, compartments, current, failed, families, family, filter, filterKey,
     hasDmso, hasFilters: metadataFiltered || unit !== "all", legacy, loading,
     noPrimaryNucleus, rows, selected, selectSource, showFeatures, target, toggleTarget, pick, pickModel,
     numeric: {
@@ -704,12 +762,12 @@ export function useIntensityMeasurements(
       active: numericActive || wellOperation.measure === "difference" || objectOperation.measure === "difference",
       status: numericStatus, changedExport, apply: applyNumeric, clear: clearNumeric, clearUnit,
     },
-    signals, totalFeatures: descriptors.length,
+    selectFamily, signalOptions, signals, totalFeatures: descriptors.length,
     applyFilter: (text: string) => updateFilters({ ...filters, text: text.trim() }),
     setCompartments: (choices: readonly IntensityCompartment[]) =>
       updateFilters({ ...filters, compartments: INTENSITY_COMPARTMENTS.filter((value) => choices.includes(value)) }),
-    setSignals: (choices: readonly IntensitySignal[]) =>
-      updateFilters({ ...filters, signals: INTENSITY_SIGNALS.filter((value) => choices.includes(value)) }),
+    setSignals: (choices: readonly MeasurementSignal[]) =>
+      updateFilters({ ...filters, signals: signalOptions.filter((value) => choices.includes(value)) }),
     differenceReading, dmsoReading, objectReading, retry, unsupported, wellReading,
   };
 }

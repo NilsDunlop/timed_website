@@ -552,7 +552,7 @@ function numericFilter(panel: Locator, column: NumericColumn) {
     trigger: panel.getByRole("button", { name, exact: true }),
     dialog,
     measure: dialog.getByRole("combobox", { name: "Filter by", exact: true }),
-    range: dialog.locator("details").filter({ hasText: "Value range (optional)" }),
+    range: dialog.locator("details").filter({ hasText: "Value range" }),
     minimum: dialog.getByLabel("Minimum", { exact: true }),
     maximum: dialog.getByLabel("Maximum", { exact: true }),
     order: dialog.getByRole("combobox", { name: "Order", exact: true }),
@@ -2749,5 +2749,75 @@ test("TIMED Intensity hides confirmed image-only coverage without a legacy probe
   await expect(page.getByTestId("plate-metadata").locator("summary")).toHaveText(METADATA_ACCORDIONS);
   expect(wells).toHaveLength(0);
   expect(legacyWell).toHaveLength(0);
+  await disconnect(page);
+});
+
+test("TIMED AreaShape keeps the cell pick and ranks only comparable geometry units", async ({ page }) => {
+  const cellArea = "Cell_AreaShape_Area_None";
+  const eccentricity = "Nuc_AreaShape_Eccentricity_None";
+  const golgiArea = "Golgi_AreaShape_Area_Golgi";
+  const catalogues = measurementRequests(page, "catalogue");
+  const geometry = measurementRequests(page, "inspect");
+  const objects = measurementRequests(page, "object-block");
+  const panel = await openTimedMeasurements(page);
+  const family = panel.getByRole("combobox", { name: "Measurement family" });
+  const frame = page.locator(".canvas-frame").first();
+  const selection = panel.getByTestId("measurement-inspection");
+  await expect(family).toHaveValue("Intensity");
+  await expectIntensityCount(panel, 192);
+  await inspect(panel, "cell");
+  await clickField(frame.locator("canvas").first(), 84, 56);
+  await expect(selection).toHaveText("Cell 1 · Nucleus 1");
+  await expect(frame).toHaveAttribute("data-measurement-outline", "1");
+
+  await family.selectOption("AreaShape");
+  await expect(panel.getByRole("table", { name: "AreaShape" })).toBeVisible();
+  await expect(panel.getByTestId("measurement-context")).toHaveText("287 features");
+  await expect(panel.getByRole("columnheader", { name: "DMSO median", exact: true })).toHaveCount(0);
+  await panel.getByText("Measurement details", { exact: true }).click();
+  await expect(panel.getByText("Geometry retains each feature’s exported unit.", { exact: true })).toBeVisible();
+  const area = measurementRow(panel, cellArea);
+  const nucleus = measurementRow(panel, eccentricity);
+  const golgi = measurementRow(panel, golgiArea);
+  await expect(area).toContainText("px²");
+  await expect(area).toContainText("No signal");
+  await area.scrollIntoViewIfNeeded();
+  await expect(area.getByTestId("measurement-well-A")).toHaveText("1851.5");
+  await expect(area.getByTestId("measurement-object")).toHaveText("1234");
+  await nucleus.scrollIntoViewIfNeeded();
+  await expect(nucleus.getByTestId("measurement-object")).toHaveText("0.6250");
+  await golgi.scrollIntoViewIfNeeded();
+  await expect(golgi.getByTestId("measurement-well-A")).toHaveText("376.5");
+  await expect(selection).toHaveText("Cell 1 · Nucleus 1");
+  await expect(frame).toHaveAttribute("data-measurement-outline", "1");
+  expect(geometry).toHaveLength(1);
+  expect(catalogues.map((query) => query.get("family"))).toEqual(["all"]);
+  expect(new Set(objects.map((query) => query.get("selection"))).size).toBe(1);
+
+  const signals = columnFilter(panel, "Signal");
+  await signals.trigger.click();
+  await expect(signals.dialog.getByRole("checkbox", { name: "No signal", exact: true })).toBeChecked();
+  await signals.dialog.getByRole("checkbox", { name: "Golgi", exact: true }).uncheck();
+  await signals.dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(golgi).toHaveCount(0);
+  await expect(nucleus).toBeVisible();
+
+  const well = numericFilter(panel, "Well median");
+  await well.trigger.click();
+  await well.order.selectOption({ label: "Highest first" });
+  await expect(well.apply).toBeDisabled();
+  await well.unit.selectOption("area");
+  await well.apply.click();
+  await expect(area).toBeVisible();
+  await expect(nucleus).toHaveCount(0);
+  expect(geometry).toHaveLength(1);
+
+  await page.getByTestId("time-slider").press("ArrowRight");
+  await expect(page.getByTestId("displayed-time")).toHaveText("t 2 / 6");
+  await expect(selection).toHaveCount(0);
+  await expect(frame).not.toHaveAttribute("data-measurement-outline");
+  await family.selectOption("Intensity");
+  await expectIntensityCount(panel, 192);
+  expect(geometry).toHaveLength(1);
   await disconnect(page);
 });

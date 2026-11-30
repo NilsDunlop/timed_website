@@ -528,13 +528,11 @@ export interface components {
             compartment: string;
             /** Definition */
             definition: string;
+            /** Dmso */
+            dmso?: boolean | null;
             /** Family */
             family: string;
-            /**
-             * Format
-             * @enum {string}
-             */
-            format: "scaled" | "integrated" | "distance" | "number";
+            format: components["schemas"]["ValueFormat"];
             /** Id */
             id: string;
             join_target: components["schemas"]["MeasurementTarget"];
@@ -1284,6 +1282,8 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** @enum {string} */
+        ValueFormat: "scaled" | "integrated" | "distance" | "number" | "area" | "ratio" | "count" | "px^3" | "px^4" | "px^5" | "px^6" | "px^7";
         /** WellBlockResponse */
         WellBlockResponse: {
             /** Dmso */
@@ -1651,6 +1651,8 @@ export interface operations {
             query: {
                 well: string;
                 site: number;
+                /** @description Measurement families to describe */
+                family?: "Intensity" | "AreaShape" | "all";
             };
             header?: never;
             path: {

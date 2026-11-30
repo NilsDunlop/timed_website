@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import Field
 
 from .models import ApiModel
+from .timed_measurement_dictionary import ValueFormat
 
 type MeasurementFeature = Literal["Nuc_Intensity_Mean_DNA", "Cell_Intensity_Mean_Actin"]
 type WellMeasurementStatus = Literal["measured", "no_contributors", "unavailable", "ambiguous"]
@@ -101,10 +102,12 @@ class CatalogueFeature(ApiModel):
     definition: str
     join_target: MeasurementTarget
     outline: MeasurementTarget
-    format: Literal["scaled", "integrated", "distance", "number"]
+    format: ValueFormat
     parameters: dict[str, int | float | str]
     well: bool
     object: bool
+    dmso: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Whether the published reference contains this feature, when known."""
 
 
 class MeasurementCatalogueResponse(ApiModel):

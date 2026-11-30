@@ -1,4 +1,4 @@
-"""Verified CellProfiler v1 features and the reviewed Intensity presentation."""
+"""Verified CellProfiler v1 features and their reviewed presentation."""
 
 from __future__ import annotations
 
@@ -21,7 +21,20 @@ def declaration_digest(declaration: object) -> str:
 
 
 type PickTarget = Literal["cell", "nucleus"]
-type ValueFormat = Literal["scaled", "integrated", "distance", "number"]
+type ValueFormat = Literal[
+    "scaled",
+    "integrated",
+    "distance",
+    "number",
+    "area",
+    "ratio",
+    "count",
+    "px^3",
+    "px^4",
+    "px^5",
+    "px^6",
+    "px^7",
+]
 type Parameter = int | float | str
 
 
@@ -53,8 +66,8 @@ class FeatureDescriptor:
             return 0 <= value <= 1
         if self.format in ("integrated", "distance"):
             return value >= 0
-        # Families that have not yet had their display semantics reviewed can
-        # have signed or fractional well medians, even for count statistics.
+        # Moments, tensor cross terms and Euler numbers may be signed, and a
+        # well median can be fractional even for count or pixel-area statistics.
         return True
 
 
@@ -97,11 +110,82 @@ _INTENSITY_UNITS = {
     "distance": "px",
 }
 
+_AREA_SHAPE_FORMATS: dict[str, ValueFormat] = {
+    "px²": "area",
+    "px": "distance",
+    "dimensionless": "number",
+    "ratio": "ratio",
+    "count": "count",
+    "px^3": "px^3",
+    "px^4": "px^4",
+    "px^5": "px^5",
+    "px^6": "px^6",
+    "px^7": "px^7",
+}
+_AREA_SHAPE_STATS = {
+    "Area": ("Size", "Area"),
+    "Perimeter": ("Size", "Perimeter"),
+    "MajorAxisLength": ("Size", "Major axis length"),
+    "MinorAxisLength": ("Size", "Minor axis length"),
+    "MaxFeretDiameter": ("Size", "Maximum Feret diameter"),
+    "MinFeretDiameter": ("Size", "Minimum Feret diameter"),
+    "BoundingBoxArea": ("Size", "Bounding box area"),
+    "ConvexArea": ("Size", "Convex area"),
+    "EquivalentDiameter": ("Size", "Equivalent diameter"),
+    "MaximumRadius": ("Size", "Maximum radius"),
+    "MeanRadius": ("Size", "Mean radius"),
+    "MedianRadius": ("Size", "Median radius"),
+    "FilledArea": ("Size", "Filled area"),
+    "PerimeterCrofton": ("Size", "Crofton perimeter"),
+    "FormFactor": ("Shape", "Form factor"),
+    "Eccentricity": ("Shape", "Eccentricity"),
+    "Solidity": ("Shape", "Solidity"),
+    "Extent": ("Shape", "Extent"),
+    "Compactness": ("Shape", "Compactness"),
+    "EulerNumber": ("Topology", "Euler number"),
+    "BodyCellRatio": ("Ratios", "Body-to-cell area ratio"),
+    "NucleusCellRatio": ("Ratios", "Nucleus-to-cell area ratio"),
+}
+_SHAPE_DESCRIPTOR_LABELS = {
+    "SpatialMoment": "Spatial moment",
+    "CentralMoment": "Central moment",
+    "NormalizedMoment": "Normalized moment",
+    "HuMoment": "Hu moment",
+    "InertiaTensor": "Inertia tensor component",
+    "InertiaTensorEigenvalues": "Inertia tensor eigenvalue",
+    "Zernike": "Zernike shape moment",
+}
+
+
+def _area_shape_label(statistic: str) -> tuple[str, str]:
+    if statistic in _AREA_SHAPE_STATS:
+        return _AREA_SHAPE_STATS[statistic]
+    name = statistic.rstrip("0123456789")
+    indexes = ", ".join(statistic[len(name) :])
+    return "Shape descriptors", f"{_SHAPE_DESCRIPTOR_LABELS[name]} ({indexes})"
+
 
 def _describe(feature: str, declared_unit: str, definition: str) -> FeatureDescriptor:
     region, family, statistic, *suffix = feature.split("_")
     compartment, target, mask = _COMPARTMENTS[region]
     signal = suffix[0] if suffix else ""
+    if family == "AreaShape":
+        subgroup, label = _area_shape_label(statistic)
+        return FeatureDescriptor(
+            feature,
+            family,
+            subgroup,
+            label,
+            compartment,
+            signal,
+            statistic,
+            declared_unit,
+            definition,
+            target,
+            target,
+            _AREA_SHAPE_FORMATS[declared_unit],
+            {"mask": mask},
+        )
     if family != "Intensity":
         return FeatureDescriptor(
             feature,
@@ -160,4 +244,12 @@ _INTENSITY_ORDER = (
 INTENSITY_FEATURES = (
     *(FEATURES_BY_ID[name] for name in _FIRST_MEANS),
     *(FEATURES_BY_ID[name] for name in _INTENSITY_ORDER if name not in _FIRST_MEANS),
+)
+
+_SHAPE_GROUPS = ("Size", "Shape", "Topology", "Ratios", "Shape descriptors")
+AREA_SHAPE_FEATURES = tuple(
+    feature
+    for group in _SHAPE_GROUPS
+    for feature in FEATURES_BY_ID.values()
+    if feature.family == "AreaShape" and feature.subgroup == group
 )
