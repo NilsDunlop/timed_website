@@ -524,10 +524,16 @@ export interface components {
         };
         /** CatalogueFeature */
         CatalogueFeature: {
+            /** Aliases */
+            aliases?: string[] | null;
+            /** Availability */
+            availability?: string | null;
             /** Compartment */
             compartment: string;
             /** Definition */
             definition: string;
+            /** Description */
+            description?: string | null;
             /** Dmso */
             dmso?: boolean | null;
             /** Family */
@@ -538,6 +544,8 @@ export interface components {
             join_target: components["schemas"]["MeasurementTarget"];
             /** Label */
             label: string;
+            /** Method */
+            method?: string | null;
             /** Object */
             object: boolean;
             outline: components["schemas"]["MeasurementTarget"];

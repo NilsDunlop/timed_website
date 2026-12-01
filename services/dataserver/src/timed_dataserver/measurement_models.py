@@ -100,6 +100,10 @@ class CatalogueFeature(ApiModel):
     statistic: str
     unit: str
     definition: str
+    description: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    method: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    availability: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    aliases: tuple[str, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
     join_target: MeasurementTarget
     outline: MeasurementTarget
     format: ValueFormat

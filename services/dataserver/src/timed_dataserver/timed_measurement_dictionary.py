@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
+
+from .timed_measurement_copy import display_copy
 
 _METADATA = json.loads(
     Path(__file__).with_name("timed_measurement_v1.json").read_text(encoding="utf-8")
@@ -58,6 +60,10 @@ class FeatureDescriptor:
     outline: PickTarget | None
     format: ValueFormat
     parameters: dict[str, Parameter]
+    description: str | None = None
+    method: str | None = None
+    availability: str | None = None
+    aliases: tuple[str, ...] = ()
 
     def accepts(self, value: object) -> bool:
         if type(value) not in (float, int):
@@ -282,7 +288,7 @@ def _label_and_parameters(
             raise ValueError(f"Unknown measurement family: {family}")
 
 
-def _describe(feature: str, declared_unit: str, definition: str) -> FeatureDescriptor:
+def _describe_source(feature: str, declared_unit: str, definition: str) -> FeatureDescriptor:
     region, family, statistic, raw_signal, *indices = feature.split("_")
     compartment, target, mask = _COMPARTMENTS[region]
     signal = _SIGNAL_PAIRS[raw_signal] if family == "Colocalization" else raw_signal
@@ -331,6 +337,19 @@ def _describe(feature: str, declared_unit: str, definition: str) -> FeatureDescr
         target,
         format,
         parameters,
+    )
+
+
+def _describe(feature: str, declared_unit: str, definition: str) -> FeatureDescriptor:
+    source = _describe_source(feature, declared_unit, definition)
+    label, description, method, availability = display_copy(source, _WAVELENGTH_NM)
+    return replace(
+        source,
+        label=label,
+        description=description,
+        method=method,
+        availability=availability,
+        aliases=(source.label,),
     )
 
 

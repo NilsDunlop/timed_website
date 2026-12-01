@@ -4,6 +4,7 @@ import { dataServerClient } from "../../lib/api/client";
 import type { paths } from "../../lib/api/dataserver-schema";
 import { parseFieldPath } from "../../lib/fieldPath";
 import type { ViewerSourceState } from "../../lib/viewerSources";
+import { measurementFamilySearchText, measurementSignalLabel } from "./measurementPresentation";
 import { INTENSITY_BLOCK_SIZE, useMeasurementValues, type ValueRequest } from "./useMeasurementValues";
 import type { ImagePoint } from "./useMeasurements";
 
@@ -33,10 +34,15 @@ const MEASUREMENT_FAMILIES = [
   "Granularity", "Neighbors", "Organization", "Count",
 ] as const;
 const FAMILY_NAMES = new Set<string>(MEASUREMENT_FAMILIES);
+const ALL_ONLY_FAMILIES = new Set(["Organization", "Count"]);
 export type IntensityCompartment = (typeof INTENSITY_COMPARTMENTS)[number];
 type MeasurementSignal = (typeof MEASUREMENT_SIGNALS)[number];
 export type MeasurementFamily = (typeof MEASUREMENT_FAMILIES)[number];
 export type MeasurementView = MeasurementFamily | "All families" | "Pinned";
+
+function browseView(view: MeasurementView): MeasurementView {
+  return ALL_ONLY_FAMILIES.has(view) ? "All families" : view;
+}
 
 const COMPARTMENT_NAMES = { Nuc: "Nucleus", Cell: "Cell", Cyto: "Cytoplasm", Golgi: "Golgi" } as const;
 const DEFAULT_FILTERS: IntensityFilters = {
@@ -154,17 +160,15 @@ export function intensityCompartment(feature: IntensityFeature): string {
   return COMPARTMENT_NAMES[prefix] ?? feature.compartment;
 }
 
-export function measurementSignalLabel(signal: string) {
-  return signal === "None" ? "No signal" : signal;
-}
-
 function featureSignals(feature: IntensityFeature) {
   return feature.signal.split(/\s*\/\s*/);
 }
 
 export function measurementFeatureText(feature: IntensityFeature) {
   return [feature.id, feature.label, intensityCompartment(feature), feature.signal,
-    measurementSignalLabel(feature.signal), feature.family, feature.subgroup,
+    measurementSignalLabel(feature.signal), feature.signal === "None" ? "No signal" : "",
+    measurementFamilySearchText(feature.family), feature.subgroup, feature.unit,
+    ...(feature.aliases ?? []),
     ...Object.values(feature.parameters ?? {}),
   ].join(" ");
 }
@@ -312,14 +316,18 @@ export function useIntensityMeasurements(
     [catalogueFeatures]);
   const [pins, setPins] = useState<readonly IntensityFeature[]>(EMPTY_FEATURES);
   const pinnedIds = useMemo(() => new Set(pins.map(({ id }) => id)), [pins]);
+  const [storedBrowse, setBrowse] = useState<BrowseState>(DEFAULT_BROWSE);
+  const requestedFamily = browseView(storedBrowse.family);
   const families = useMemo<MeasurementView[]>(() => {
-    const choices: MeasurementView[] = MEASUREMENT_FAMILIES.filter((family) => featuresByFamily.has(family));
-    if (choices.length > 1) choices.push("All families");
+    const choices: MeasurementView[] = MEASUREMENT_FAMILIES.filter(
+      (family) => !ALL_ONLY_FAMILIES.has(family) && featuresByFamily.has(family),
+    );
+    if (choices.length > 1 || featuresByFamily.size > choices.length ||
+      (featuresByFamily.size && requestedFamily === "All families")) choices.push("All families");
     if (choices.length || pins.length) choices.push("Pinned");
     return choices;
-  }, [featuresByFamily, pins.length]);
-  const [storedBrowse, setBrowse] = useState<BrowseState>(DEFAULT_BROWSE);
-  const family = families.includes(storedBrowse.family) ? storedBrowse.family : families[0] ?? "Intensity";
+  }, [featuresByFamily, pins.length, requestedFamily]);
+  const family = families.includes(requestedFamily) ? requestedFamily : families[0] ?? "Intensity";
   const browse = storedBrowse.family === family ? storedBrowse : { ...DEFAULT_BROWSE, family };
   const { filters, numeric: numericState } = browse;
   const descriptors = useMemo(() => {
@@ -448,9 +456,10 @@ export function useIntensityMeasurements(
   }
 
   function selectFamily(next: MeasurementView) {
-    if (next === family || !families.includes(next)) return;
+    const view = browseView(next);
+    if (view === family || !families.includes(view)) return;
     setViewport(undefined);
-    setBrowse({ ...DEFAULT_BROWSE, family: next });
+    setBrowse({ ...DEFAULT_BROWSE, family: view });
   }
 
   function applyPins(next: readonly IntensityFeature[]) {

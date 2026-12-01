@@ -1539,8 +1539,46 @@ const { title } = Astro.props;
   }
 
   .measurement-pin-row.secondary {
-    padding: 0.15rem 0.35rem;
-    min-height: 1.5rem;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: start;
+    justify-self: start;
+    gap: 0.4rem;
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    padding: 0.35rem 0.55rem;
+  }
+
+  .measurement-pin-row.secondary[aria-pressed="true"] {
+    border-color: #385b3d;
+    background: #385b3d;
+    color: #fff;
+  }
+
+  .measurement-pin-icon {
+    flex: none;
+    inline-size: 0.9rem;
+    block-size: 0.9rem;
+    background: currentColor;
+    clip-path: polygon(20% 5%, 80% 5%, 80% 19%, 68% 19%, 68% 48%, 91% 68%, 91% 77%,
+      56% 77%, 50% 100%, 44% 77%, 9% 77%, 9% 68%, 32% 48%, 32% 19%, 20% 19%);
+    transform: rotate(35deg);
+  }
+
+  .measurement-pin-tooltip {
+    display: none;
+    position: absolute;
+    z-index: 1;
+    inset-inline-end: 0;
+    inset-block-end: calc(100% + 0.3rem);
+    padding: 0.2rem 0.4rem;
+    border-radius: 0.2rem;
+    background: #25392a;
+    color: #fff;
+    white-space: nowrap;
+    pointer-events: none;
     font-size: 0.78rem;
   }
 
@@ -1841,6 +1879,10 @@ const { title } = Astro.props;
     .intensity-table:has(th:nth-child(5).intensity-dmso + th:last-child) thead .intensity-number {
       white-space: normal;
     }
+
+    .intensity-table:has(th:nth-child(5).intensity-dmso + th:last-child) .intensity-feature-unit {
+      white-space: normal;
+    }
   }
 
   .intensity-table :is(th, td):last-child {
@@ -1910,9 +1952,13 @@ const { title } = Astro.props;
     color: #435048;
   }
 
-  .intensity-feature-detail-grid > :last-child {
+  .intensity-feature-contributors {
     border-block-start: 1px solid #dfe5de;
     padding-block-start: 0.45rem;
+  }
+
+  .measurement-export-definition {
+    margin-block-start: 0.4rem;
   }
 
   .intensity-feature-detail-grid p,
@@ -1932,13 +1978,27 @@ const { title } = Astro.props;
 
   @container intensity-scroll (min-width: 42rem) {
     .intensity-feature-detail-grid {
-      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) max-content;
       gap: 1.25rem;
     }
 
-    .intensity-feature-detail-grid > :last-child {
+    .intensity-feature-contributors {
       border-block-start: 0;
       padding-block-start: 0;
+    }
+
+    .measurement-pin-row.secondary {
+      justify-self: end;
+    }
+
+    @media (hover: hover) {
+      .measurement-pin-text {
+        display: none;
+      }
+
+      .measurement-pin-row:is(:hover, :focus-visible) .measurement-pin-tooltip {
+        display: block;
+      }
     }
   }
 

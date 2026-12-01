@@ -2,6 +2,7 @@ import { useCallback, useId, useRef, useState } from "react";
 
 import { wellIdFromPath } from "../../lib/fieldPath";
 import type { ViewerSourceState } from "../../lib/viewerSources";
+import { formatMeasurementValue, measurementViewLabel } from "./measurementPresentation";
 import type { MeasurementFeature, SourceMeasurements } from "./useMeasurements";
 
 const catalogue: { column: MeasurementFeature; name: string }[] = [
@@ -24,8 +25,11 @@ type Props = {
   onToggleInspect: () => void;
 };
 
-function roundedIntensity(value: number): string {
-  return value.toFixed(4);
+function exactIntensity(reading: SourceMeasurements["well" | "pick"]) {
+  if (reading?.status !== "ready" || reading.value.status !== "measured") return undefined;
+  const { value } = reading.value;
+  if (value == null || Number(formatMeasurementValue(value)) === value) return undefined;
+  return `Exact reading ${value} scaled intensity`;
 }
 
 function wellText(reading: SourceMeasurements["well"] | undefined): string {
@@ -34,7 +38,7 @@ function wellText(reading: SourceMeasurements["well"] | undefined): string {
   if (reading?.status === "ready") {
     const { status, value, n } = reading.value;
     if (status === "measured" && value != null) {
-      const intensity = roundedIntensity(value);
+      const intensity = formatMeasurementValue(value);
       return n == null ? intensity : `${intensity} · n = ${n}`;
     }
     if (status === "no_contributors") return "No finite contributors · n = 0";
@@ -50,7 +54,7 @@ function objectText(reading: SourceMeasurements | undefined): string {
     const { status, label, value } = reading.pick.value;
     switch (status) {
       case "measured":
-        if (value != null) return `${roundedIntensity(value)} · label ${label}`;
+        if (value != null) return `${formatMeasurementValue(value)} · label ${label}`;
         return `No published measurement · label ${label}`;
       case "unmatched": return `No published measurement · label ${label}`;
       case "ambiguous": return `Ambiguous published measurements · label ${label}`;
@@ -78,6 +82,7 @@ export default function MeasurementsPanel({
   const findButton = useRef<HTMLButtonElement>(null);
   const focusSearch = useCallback((input: HTMLInputElement | null) => input?.focus(), []);
   const query = search?.trim().toLowerCase() ?? "";
+  const heading = measurementViewLabel("Intensity");
   const rows = catalogue.filter(({ name }) => name.toLowerCase().includes(query));
   const canPick = [...readings.values()].some(
     ({ well }) => well.status === "ready" && well.value.can_pick,
@@ -86,11 +91,14 @@ export default function MeasurementsPanel({
   const sourceReadings = sources.map((source, index) => {
     const letter = "ABCD"[index];
     const well = wellIdFromPath(source.path);
+    const reading = readings.get(source.readyKey);
     return {
       key: source.readyKey,
       letter,
       heading: ["Well", sources.length > 1 && letter, well].filter(Boolean).join(" "),
-      reading: readings.get(source.readyKey),
+      reading,
+      wellPrecision: exactIntensity(reading?.well),
+      objectPrecision: exactIntensity(reading?.pick),
     };
   });
 
@@ -117,8 +125,8 @@ export default function MeasurementsPanel({
         )}
       </div>
       <div className="measurement-catalogue">
-        <table className="qc-data-table" aria-label="Intensity">
-          <thead><tr><th scope="col">Intensity</th></tr></thead>
+        <table className="qc-data-table" aria-label={heading}>
+          <thead><tr><th scope="col">{heading}</th></tr></thead>
           <tbody>
             {rows.map(({ column, name }) => (
               <tr key={column}>
@@ -139,17 +147,19 @@ export default function MeasurementsPanel({
         </table>
       </div>
       <div className="measurement-sources">
-        {sourceReadings.map(({ key, letter, heading, reading }) => (
+        {sourceReadings.map(({ key, letter, heading, reading, wellPrecision, objectPrecision }) => (
           <div key={key} className="measurement-source">
             <h4>{heading}</h4>
             <dl className="status-grid measurement-values">
               <div>
                 <dt>Well median · pooled sites</dt>
-                <dd aria-live="polite" data-testid={`measurement-well-${letter}`}>{wellText(reading?.well)}</dd>
+                <dd aria-live="polite" data-testid={`measurement-well-${letter}`}
+                  aria-description={wellPrecision} title={wellPrecision}>{wellText(reading?.well)}</dd>
               </div>
               <div>
                 <dt>Selected {object}</dt>
-                <dd aria-live="polite" data-testid={`measurement-object-${letter}`}>{objectText(reading)}</dd>
+                <dd aria-live="polite" data-testid={`measurement-object-${letter}`}
+                  aria-description={objectPrecision} title={objectPrecision}>{objectText(reading)}</dd>
               </div>
             </dl>
           </div>

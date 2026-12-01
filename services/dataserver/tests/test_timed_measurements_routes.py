@@ -326,6 +326,13 @@ def test_remaining_families_describe_covered_columns_and_reuse_one_cell_pick(
         assert {row["id"] for row in selected} == ids
         assert all(row["well"] and row["object"] and not row["dmso"] for row in selected)
     assert not _table(server, "catalogue", well="A01", family="Count")["features"]
+    texture = next(row for row in combined if row["id"] == TEXTURE_OFFSET5)
+    assert texture["label"] == "Angular second moment (5 px offset)"
+    assert texture["aliases"] == ["Angular second moment · 5 px"]
+    assert "cytoplasm" in texture["description"]
+    assert "cell mask after all segmented nuclei have been removed" in texture["method"]
+    assert "no cytoplasmic pixels remain" in texture["availability"]
+    assert "5 px" in texture["definition"]
 
     picked = _table(server, "inspect", model=MODEL, target="cell", x=84, y=56)
     assert picked["status"] == "selected" and picked["outline"]

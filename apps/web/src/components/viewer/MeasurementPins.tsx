@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 
+import { measurementSignalLabel, measurementViewLabel } from "./measurementPresentation";
 import {
-  intensityCompartment, measurementFeatureText, measurementSignalLabel, type IntensityFeature,
+  intensityCompartment, measurementFeatureText, type IntensityFeature,
 } from "./useIntensityMeasurements";
 
 type DraftItem = { key: number; term: string; feature: IntensityFeature | null };
@@ -51,10 +52,15 @@ function insertItems(items: DraftItem[], next: DraftItem[], editing: number | nu
 }
 
 function FeatureLabel({ feature }: { feature: IntensityFeature }) {
+  const context = [
+    intensityCompartment(feature),
+    feature.signal === "None" ? null : measurementSignalLabel(feature.signal),
+    measurementViewLabel(feature.family),
+  ].filter(Boolean).join(" · ");
   return (
     <span className="measurement-pin-label">
       <strong>{feature.label}</strong>
-      <span>{intensityCompartment(feature)} · {measurementSignalLabel(feature.signal)} · {feature.family ?? "Intensity"}</span>
+      <span>{context}</span>
       <code>{feature.id}</code>
     </span>
   );
@@ -82,7 +88,10 @@ export default function MeasurementPins({ buttonRef, catalogue, pins, applyPins 
     exact: new Map(catalogue.map((feature) => [feature.id.toLowerCase(), feature])),
     readable: catalogue.map((feature) => ({
       feature,
-      names: [feature.label, `${intensityCompartment(feature)} ${feature.label}`].map((name) => words(name).join(" ")),
+      names: [feature.label, ...(feature.aliases ?? [])].flatMap((name) => [
+        words(name).join(" "),
+        words(`${intensityCompartment(feature)} ${name}`).join(" "),
+      ]),
       text: words(measurementFeatureText(feature)).join(" "),
     })),
   }), [catalogue]);
@@ -182,14 +191,14 @@ export default function MeasurementPins({ buttonRef, catalogue, pins, applyPins 
           dialog.current?.showModal();
           input.current?.focus();
         }}>
-        Pin features
+        Manage pins
       </button>
       <dialog className="measurement-pins-dialog" ref={dialog} aria-labelledby={title}
         onClose={() => buttonRef.current?.focus({ preventScroll: true })}
         onKeyDown={(event) => {
           if (event.key === "Escape") event.stopPropagation();
         }}>
-        <h4 id={title}>Pin features</h4>
+        <h4 id={title}>Manage pins</h4>
         <label className="measurement-pin-input">
           Names or export IDs
           <input ref={input} type="text" role="combobox" aria-autocomplete="list"

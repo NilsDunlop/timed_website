@@ -2,11 +2,11 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type Rea
 
 import type { ViewerSourceState } from "../../lib/viewerSources";
 import MeasurementPins from "./MeasurementPins";
+import { formatMeasurementValue, measurementSignalLabel, measurementViewLabel } from "./measurementPresentation";
 import {
   INTENSITY_BLOCK_SIZE,
   INTENSITY_COMPARTMENTS,
   intensityCompartment,
-  measurementSignalLabel,
   type IntensityFeature,
   type IntensityMeasurements,
   type MeasurementView,
@@ -44,25 +44,27 @@ const unavailable: Record<string, string> = {
   well_revision_changed: "Well export changed. Reload viewer.",
 };
 
-const PRIMARY_NUCLEUS_DNA_DESCRIPTION = "Average DNA intensity (625 nm) across the primary nucleus. " +
-  "The primary nucleus is the largest segmented nucleus whose rounded centroid falls inside the cell. " +
-  "The value is missing if the cell has no primary nucleus.";
 const DMSO_HELP = "Median of DMSO well medians on this plate at this hour. Each contributing well counts once.";
 
-function formatValue(value: number, feature: IntensityFeature) {
-  const text = value.toFixed(4);
-  return feature.format === "area" || feature.format === "count"
-    ? text.replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1") : text;
+function displayUnit(feature: IntensityFeature) {
+  if (["scaled", "number", "ratio", "fraction", "count"].includes(feature.format)) return "";
+  if (feature.format === "percent") return "%";
+  return feature.unit.replace(/px\^([3-7])/g, (_, power: string) => `px${"³⁴⁵⁶⁷"[Number(power) - 3]}`);
 }
+
+type DisplayReading = { text: string; label?: string; precision?: string };
 
 function measurementValue(
   reading: { status: string; value?: number | null } | string,
   feature: IntensityFeature,
-): { text: string; label?: string } {
+): DisplayReading {
   if (typeof reading === "string") return { text: unavailable[reading] ?? "—" };
   if (reading.status !== "measured" || reading.value == null) return { text: unavailable[reading.status] ?? "—" };
-  const value = formatValue(reading.value, feature);
-  return { text: value, label: `${value} ${feature.unit}` };
+  const value = formatMeasurementValue(reading.value, feature.format);
+  return {
+    text: value, label: `${value} ${feature.unit}`,
+    precision: Number(value) === reading.value ? undefined : `Exact reading ${reading.value} ${feature.unit}`,
+  };
 }
 
 type WellReading = ReturnType<IntensityMeasurements["wellReading"]>;
@@ -102,13 +104,18 @@ function differenceValue(
   reading: ReturnType<IntensityMeasurements["differenceReading"]>,
   feature: IntensityFeature,
   baseline: "well" | "DMSO",
-) {
+): DisplayReading {
   if (typeof reading === "string" || reading.status !== "measured" || reading.value == null) {
     return measurementValue(reading, feature);
   }
   const sign = reading.value < 0 ? "−" : reading.value > 0 ? "+" : "";
-  const value = `${sign}${formatValue(Math.abs(reading.value), feature)}`;
-  return { text: `${value} vs ${baseline}`, label: `${value} ${feature.unit} vs ${baseline}` };
+  const magnitude = Math.abs(reading.value);
+  const compact = formatMeasurementValue(magnitude, feature.format);
+  const value = `${sign}${compact}`;
+  return {
+    text: `${value} vs ${baseline}`, label: `${value} ${feature.unit} vs ${baseline}`,
+    precision: Number(compact) === magnitude ? undefined : `Exact difference ${sign}${magnitude} ${feature.unit} vs ${baseline}`,
+  };
 }
 
 function ValueCell({ column, letter, value, difference }: {
@@ -119,9 +126,11 @@ function ValueCell({ column, letter, value, difference }: {
 }) {
   const suffix = letter ? `-${letter}` : "";
   const secondary = difference && difference.text !== value.text ? difference : undefined;
+  const precision = [value.precision, secondary?.precision].filter(Boolean).join(". ") || undefined;
   return (
     <td className="intensity-number" aria-label={secondary
-      ? `${value.label ?? value.text}. ${secondary.label ?? secondary.text}` : value.label}>
+      ? `${value.label ?? value.text}. ${secondary.label ?? secondary.text}` : value.label}
+      aria-description={precision} title={precision}>
       <span data-testid={`measurement-${column}${suffix}`}>{value.text}</span>
       {secondary && (
         <span className="intensity-difference" data-testid={`measurement-${column}-difference${suffix}`}>{secondary.text}</span>
@@ -141,8 +150,8 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemo
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailId = useId();
-  const description = feature.id === "Nuc_Intensity_Mean_DNA" ? PRIMARY_NUCLEUS_DNA_DESCRIPTION : feature.definition;
-  const unit = feature.format === "integrated" ? "scaled × px²" : feature.unit;
+  const description = feature.description || feature.definition;
+  const unit = displayUnit(feature);
   const object = table.objectReading(feature);
   const selectedValue = object === "incompatible_target" ? { text: `Inspect ${feature.join_target}` }
     : measurementValue(object, feature);
@@ -152,6 +161,7 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemo
   const wellDifference = showDifferences && table.numeric.well.measure === "difference"
     ? differenceValue(table.differenceReading("well", feature), feature, "DMSO") : undefined;
   const pinned = table.pinnedIds.has(feature.id);
+  const pinAction = pinned ? "Unpin feature" : "Pin feature";
   return (
     <>
       <tr data-feature-id={feature.id} data-testid={`measurement-feature-${feature.id}`}
@@ -164,13 +174,15 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemo
               : "Includes the feature definition and contributing object counts."}
             onClick={() => setExpanded(!expanded)}>
             <span><strong>{feature.label}</strong>
-              {feature.format !== "scaled" && <small className="intensity-feature-unit"> · {unit}</small>}
+              {unit && <small className="intensity-feature-unit"> ({unit})</small>}
             </span>
           </button>
           <code>{feature.id}</code>
         </th>
         <td>{intensityCompartment(feature)}</td>
-        <td>{measurementSignalLabel(feature.signal)}</td>
+        <td aria-label={feature.signal === "None" ? measurementSignalLabel(feature.signal) : undefined}>
+          {feature.signal === "None" ? "—" : measurementSignalLabel(feature.signal)}
+        </td>
         {panes.map(({ key, letter, well, dmso }) => {
           const control = dmso === undefined ? null : measurementValue(dmso, feature);
           return (
@@ -178,7 +190,8 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemo
               <ValueCell column="well" letter={letter} value={measurementValue(well, feature)}
                 difference={table.activeSource?.readyKey === key ? wellDifference : undefined} />
               {control && (
-                <td className="intensity-number intensity-dmso" data-testid={`measurement-dmso-${letter}`} aria-label={control.label}>
+                <td className="intensity-number intensity-dmso" data-testid={`measurement-dmso-${letter}`}
+                  aria-label={control.label} aria-description={control.precision} title={control.precision}>
                   {control.text}
                 </td>
               )}
@@ -195,16 +208,16 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemo
               <div>
                 <strong>Description</strong>
                 <p>{description}</p>
-                <button type="button" className="secondary measurement-pin-row"
-                  aria-label={`${pinned ? "Remove pin" : "Pin feature"} ${feature.id}`}
-                  onClick={() => {
-                    if (pinned && table.family === "Pinned") onRemovePin();
-                    table.togglePin(feature);
-                  }}>
-                  {pinned ? "Remove pin" : "Pin feature"}
-                </button>
+                {feature.method && <p><strong>Method and region</strong> {feature.method}</p>}
+                {feature.availability && <p><strong>Availability</strong> {feature.availability}</p>}
+                {description !== feature.definition && (
+                  <details className="measurement-export-definition">
+                    <summary>Export definition</summary>
+                    <p>{feature.definition}</p>
+                  </details>
+                )}
               </div>
-              <div>
+              <div className="intensity-feature-contributors">
                 <strong>Contributors</strong>
                 <dl>
                   {panes.map(({ key, letter, well, dmso, excludesWell }) => {
@@ -224,6 +237,17 @@ function FeatureRow({ feature, index, panes, hasDmso, columnCount, table, onRemo
                   })}
                 </dl>
               </div>
+              <button type="button" className="secondary measurement-pin-row"
+                aria-label={`Pin feature ${feature.id}`} aria-pressed={pinned}
+                onClick={(event) => {
+                  if (pinned && table.family === "Pinned") onRemovePin();
+                  else event.currentTarget.focus({ preventScroll: true });
+                  table.togglePin(feature);
+                }}>
+                <span className="measurement-pin-icon" aria-hidden="true" />
+                <span className="measurement-pin-text" aria-hidden="true">Pin feature</span>
+                <span className="measurement-pin-tooltip" aria-hidden="true">{pinAction}</span>
+              </button>
             </div>
           </td>
         )}
@@ -619,12 +643,14 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
   const scrollRegion = useRef<HTMLDivElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
   const pinButton = useRef<HTMLButtonElement>(null);
+  const viewSelector = useRef<HTMLSelectElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchId = useId();
   const dmsoHelpId = useId();
   const [searchOpen, setSearchOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const { rows, showFeatures, family, families, filter, filterKey, totalFeatures, activeSource, current, selected, numeric, hasDmso } = table;
+  const familyLabel = measurementViewLabel(family);
   const showFamilies = families.length > 2 || family !== "Intensity" || table.pins.length > 0;
 
   useLayoutEffect(() => {
@@ -721,15 +747,15 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             closeSearch();
           }}>
             <div className="intensity-table-context">
-              <h4 className={showFamilies ? "visually-hidden" : undefined}>{family}</h4>
+              <h4 className={showFamilies ? "visually-hidden" : undefined}>{familyLabel}</h4>
               {showFamilies && (
                 <label className="intensity-family">
                   <span className="visually-hidden">Measurement family</span>
-                  <select value={family} onChange={(event) => {
+                  <select ref={viewSelector} value={family} onChange={(event) => {
                     table.selectFamily(event.target.value as MeasurementView);
                     setSearchOpen(false);
                   }}>
-                    {families.map((name) => <option key={name}>{name}</option>)}
+                    {families.map((name) => <option value={name} key={name}>{measurementViewLabel(name)}</option>)}
                   </select>
                 </label>
               )}
@@ -766,7 +792,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                     numeric.unit === "all" ? null : NUMERIC_UNITS[numeric.unit], numericScope].filter(Boolean).join(" · ")}
                 </p>
               ))}
-              {(family === "All families" || family === "Pinned") &&
+              {(family === "All families" || family === "Pinned" || numeric.unit === "number") &&
                 [numeric.well, numeric.object].some(({ measure, order }) => measure === "difference" && order !== "feature") && (
                 <p>Ranks raw differences within the selected unit.</p>
               )}
@@ -779,7 +805,9 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             </div>
             <div className="intensity-search-group" data-open={searchOpen}>
               <label className="intensity-search" hidden={!searchOpen} id={searchId}>
-                <span className="visually-hidden">Filter {family} features</span>
+                <span className="visually-hidden">
+                  {family === "All families" ? "Filter all measurements" : `Filter ${familyLabel} features`}
+                </span>
                 <input ref={searchInput} type="search" value={draft} onChange={(event) => setDraft(event.target.value)} />
               </label>
               <button type="submit" className="secondary intensity-find" ref={findButton}
@@ -805,9 +833,9 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             </div>
           )}
           <div className="intensity-scroll" ref={scrollRegion} tabIndex={0} role="region"
-            aria-label={`${family} measurements`} data-testid="measurement-scroll">
+            aria-label={family === "All families" ? familyLabel : `${familyLabel} measurements`} data-testid="measurement-scroll">
             {hasDmso && <span className="visually-hidden" id={dmsoHelpId}>{DMSO_HELP}</span>}
-            <table className="qc-data-table intensity-table" aria-label={family}>
+            <table className="qc-data-table intensity-table" aria-label={familyLabel}>
               <thead>
                 <tr>
                   <th scope="col">Feature</th>
@@ -861,7 +889,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                   return (
                     <FeatureRow key={feature.id} feature={feature} index={index} panes={panes} hasDmso={hasDmso}
                       columnCount={columnCount} table={table} onRemovePin={() => {
-                        (pinButton.current ?? findButton.current)?.focus({ preventScroll: true });
+                        viewSelector.current?.focus({ preventScroll: true });
                       }} />
                   );
                 })}
@@ -892,7 +920,7 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
               <div><dt>Population</dt><dd>All eligible observations pooled across sites in the well</dd></div>
               <div><dt>Scale</dt><dd>{family === "Intensity"
                 ? "Scaled intensity is the raw signal divided by 65,535"
-                : "Geometry retains each feature’s exported unit."}</dd></div>
+                : "Each feature retains its exported unit."}</dd></div>
             </dl>
           </details>
         </>

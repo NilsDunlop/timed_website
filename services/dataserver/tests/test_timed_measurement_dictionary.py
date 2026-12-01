@@ -166,3 +166,41 @@ def test_all_declared_families_preserve_units_signal_order_and_distinguishing_pa
     assert (distance.format, radius.format) == ("nuclear diameters", "distance")
     fragments = FEATURES_BY_ID["Golgi_Count_Fragments_Golgi"]
     assert fragments.accepts(0) and fragments.accepts(30.5) and not fragments.accepts(None)
+
+
+def test_display_copy_covers_every_declared_feature_and_keeps_source_definitions() -> None:
+    assert len(FEATURES_BY_ID) == 916
+    assert all(feature.description and feature.aliases for feature in FEATURES_BY_ID.values())
+
+    contrast = FEATURES_BY_ID["Nuc_Texture_Contrast_DNA_3"]
+    contrast5 = FEATURES_BY_ID["Nuc_Texture_Contrast_DNA_5"]
+    assert contrast.label == "Contrast (3 px offset)"
+    assert contrast5.label == "Contrast (5 px offset)"
+    assert contrast.aliases == ("Contrast · 3 px",)
+    assert contrast.description == (
+        "Measures how much DNA intensity differs between pixel pairs at a 3 px offset in "
+        "the primary nucleus. Larger differences contribute more."
+    )
+    assert contrast.method and all(
+        text in contrast.method for text in ("625 nm", "256 gray levels", "four directions")
+    )
+    assert "whose rounded centroid" in contrast.method
+    assert contrast.availability == (
+        "Unavailable if the measured region has uniform intensity or the cell has no assigned "
+        "primary nucleus."
+    )
+    assert "Haralick Contrast of 625 nm (DNA)" in contrast.definition
+    assert contrast.unit == "dimensionless" and contrast.join_target == "nucleus"
+
+    density = FEATURES_BY_ID["Cell_Neighbors_Density_None_100"]
+    assert density.label == "Neighbor density within 100 px"
+    assert density.aliases == ("Centroid density within 100 px",)
+    assert (density.signal, density.unit) == ("None", "cells/px²")
+    assert density.parameters["radius_px"] == 100
+
+    fragments = FEATURES_BY_ID["Golgi_Count_Fragments_Golgi"]
+    assert fragments.availability == (
+        "Zero when the 405 nm image is available and the cell has no Golgi foreground. "
+        "A missing 405 nm image gives no reading."
+    )
+    assert fragments.accepts(0) and fragments.accepts(1.5) and not fragments.accepts(None)
