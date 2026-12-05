@@ -599,7 +599,8 @@ const { title } = Astro.props;
     line-height: 1.35;
     opacity: 0;
     pointer-events: none;
-    transform: translate(-50%, 0.2rem);
+    translate: -50% 0;
+    transform: translateY(0.2rem);
     transition:
       opacity 120ms ease,
       transform 120ms ease,
@@ -610,7 +611,7 @@ const { title } = Astro.props;
   .selection-help:focus-within .selection-tooltip {
     visibility: visible;
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 
   .well-selector-legend {
@@ -839,11 +840,23 @@ const { title } = Astro.props;
   }
 
   .viewer-time-heading {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem 0.8rem;
+  }
+
+  .viewer-time-heading .selection-help {
+    position: static;
+  }
+
+  .viewer-time-heading .selection-tooltip {
+    left: auto;
+    right: 0;
+    max-width: min(22rem, 100%);
+    translate: none;
   }
 
   .viewer-time-actions {

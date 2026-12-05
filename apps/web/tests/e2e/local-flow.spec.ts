@@ -193,6 +193,14 @@ test("starts a local server, renders time data, and stops it", async ({
   });
   const timeTooltip = page.getByRole("tooltip");
   await expect(timeTooltip).toBeHidden();
+  const desktopViewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 720, height: 900 });
+  const pageOverflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(await pageOverflow()).toBe(0);
+  await timeHelp.focus();
+  await expect(timeTooltip).toBeInViewport({ ratio: 1 });
+  expect(await pageOverflow()).toBe(0);
+  await page.setViewportSize(desktopViewport);
   await timeHelp.hover();
   await expect(timeTooltip).toContainText(
     "Fast-forward changes the jump. Arrow keys navigate, including when controls are hidden. Dragging selects any frame.",
