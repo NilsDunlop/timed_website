@@ -312,30 +312,6 @@
   margin: 0;
 }
 
-.qc-overview-table,
-.qc-data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.82rem;
-}
-
-.qc-overview-table th,
-.qc-overview-table td,
-.qc-data-table th,
-.qc-data-table td {
-  padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid #dfe5de;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.qc-overview-table th,
-.qc-data-table th {
-  color: #435048;
-  background: #f2f6f1;
-  font-weight: 750;
-}
-
 .qc-triage-cell {
   display: grid;
   width: 100%;

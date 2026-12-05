@@ -99,12 +99,20 @@ import PlateMetadataPanel from "./PlateMetadataPanel";
 import QcFieldPanel from "./QcFieldPanel";
 import type { QcAnnotationFormValue } from "./QcAnnotationPanel";
 import QcReviewBar from "./QcReviewBar";
+import IntensityMeasurementsPanel from "./viewer/IntensityMeasurementsPanel";
+import MeasurementsPanel from "./viewer/MeasurementsPanel";
 import VivCanvas, {
   type CameraViewState,
   type Dimensions,
   type VivViewStateChangeEvent,
 } from "./viewer/VivCanvas";
 import SegmentationPanel from "./viewer/SegmentationPanel";
+import {
+  useMeasurements,
+  type ImagePoint,
+  type MeasurementFeature,
+} from "./viewer/useMeasurements";
+import { useIntensityMeasurements, type InspectionOutline } from "./viewer/useIntensityMeasurements";
 import {
   useMaskOverlays,
   type MaskSettings,
@@ -142,6 +150,8 @@ type QcQueueContext = {
   backHref: string;
   warning: string;
 };
+
+const NO_MEASUREMENT_SOURCES: readonly ViewerSourceState[] = [];
 
 function qcCollectionPath(
   profiles: readonly ConnectorProfile[],
@@ -309,6 +319,10 @@ export default function ImageViewer() {
   const [requestedTime, setRequestedTime] = useState(0);
   const [renderTime, setRenderTime] = useState(0);
   const [displayedTime, setDisplayedTime] = useState<number | null>(null);
+  const [measurementFeature, setMeasurementFeature] = useState<MeasurementFeature>(
+    "Nuc_Intensity_Mean_DNA",
+  );
+  const [inspectingObjects, setInspectingObjects] = useState(false);
   const [jumpFrames, setJumpFrames] = useState(1);
   const [z, setZ] = useState(0);
   const [viewState, setViewState] = useState<CameraViewState | null>(null);
@@ -349,6 +363,13 @@ export default function ImageViewer() {
   );
   // Listings load beside the image; counts and outlines follow the displayed frame.
   const masks = useMaskOverlays(maskSources, maskSettings, displayedTime, maskTimeAxes);
+  const outlineModel = masks.model?.model_tag ?? null;
+  const measurementModel = outlineModel ?? (masks.modelsLoading ? maskSettings.model : null);
+  const intensity = useIntensityMeasurements(viewerSources, displayedTime, measurementModel);
+  const measurements = useMeasurements(
+    intensity.legacy ? viewerSources : NO_MEASUREMENT_SOURCES,
+    measurementFeature, displayedTime, measurementModel, inspectingObjects,
+  );
 
   useEffect(() => {
     let active = true;
@@ -827,6 +848,7 @@ export default function ImageViewer() {
         event.target instanceof HTMLInputElement ||
         event.target instanceof HTMLTextAreaElement ||
         event.target instanceof HTMLSelectElement ||
+        (event.target instanceof Element && event.target.closest(".measurements-panel")) ||
         (event.target instanceof HTMLElement && event.target.isContentEditable)
       ) {
         return;
@@ -1317,21 +1339,62 @@ export default function ImageViewer() {
       ),
     [markSourceReady, viewerSources],
   );
+  const measurementOutlineBySource = useMemo(() => {
+    const outlines = new Map<string, { outline: InspectionOutline; label: number | null }>();
+    if (!intensity.legacy) {
+      if (intensity.current && intensity.selected?.outline) {
+        outlines.set(intensity.current.key, {
+          outline: intensity.selected.outline,
+          label: intensity.selected.label ?? null,
+        });
+      }
+      return outlines;
+    }
+    for (const [key, { pick }] of measurements.bySource) {
+      if (pick?.status === "ready" && pick.value.outline) {
+        outlines.set(key, { outline: pick.value.outline, label: pick.value.label });
+      }
+    }
+    return outlines;
+  }, [intensity.current, intensity.legacy, intensity.selected, measurements.bySource]);
   const overlayLayersBySource = useMemo(() => {
     const layers = new Map<string, Layer[]>();
     for (const viewerSource of viewerSources) {
       const overlays = masks.overlays.get(viewerSource.readyKey);
       const fullResolution = viewerSource.loader[0];
-      if (overlays?.length && fullResolution) {
-        layers.set(
-          viewerSource.readyKey,
-          viewerOverlayLayers(fullResolution, overlays, outlineOpacity),
-        );
+      if (!fullResolution) continue;
+      const sourceLayers = viewerOverlayLayers(fullResolution, overlays ?? [], outlineOpacity);
+      const outline = measurementOutlineBySource.get(viewerSource.readyKey)?.outline;
+      if (outline) {
+        const [left, top, right, bottom] = outline.bounds;
+        sourceLayers.push(...viewerOverlayLayers(fullResolution, [{
+          kind: "measurement",
+          image: outline.data_url,
+          bounds: [left, bottom, right, top],
+        }], 1));
       }
+      if (sourceLayers.length) layers.set(viewerSource.readyKey, sourceLayers);
     }
     return layers;
-  }, [masks.overlays, outlineOpacity, viewerSources]);
-  const outlineModel = masks.model?.model_tag ?? null;
+  }, [masks.overlays, measurementOutlineBySource, outlineOpacity, viewerSources]);
+
+  function objectPointHandler(sourceKey: string) {
+    if (displayedTime !== renderTime) return undefined;
+    if (!intensity.legacy) {
+      return intensity.target && intensity.pickModel(sourceKey, intensity.target)
+        ? (point: ImagePoint) => intensity.pick(sourceKey, point) : undefined;
+    }
+    const well = measurements.bySource.get(sourceKey)?.well;
+    if (inspectingObjects && well?.status === "ready" && well.value.can_pick) {
+      return (point: ImagePoint) => measurements.pick(sourceKey, point);
+    }
+    return undefined;
+  }
+
+  function selectedOutlineLabel(sourceKey: string) {
+    return measurementOutlineBySource.get(sourceKey)?.label ?? null;
+  }
+
   const masksOffered = masks.models.length > 0;
   useEffect(() => {
     // The switched-on outlines live in the link, so a reload, a QC site change or
@@ -1417,7 +1480,7 @@ export default function ImageViewer() {
       const target = event.target;
       if (
         target instanceof Element &&
-        target.closest("input, textarea, select, button, [contenteditable='true']")
+        target.closest("input, textarea, select, button, [contenteditable='true'], .measurements-panel")
       ) {
         return;
       }
@@ -1880,6 +1943,8 @@ export default function ImageViewer() {
                         overlayLayers={overlayLayersBySource.get(
                           viewerSource.readyKey,
                         )}
+                        onImagePoint={objectPointHandler(viewerSource.readyKey)}
+                        selectedOutlineLabel={selectedOutlineLabel(viewerSource.readyKey)}
                       />
                     </article>
                   );
@@ -1901,6 +1966,8 @@ export default function ImageViewer() {
                       ? overlayLayersBySource.get(primaryViewerSource.readyKey)
                       : undefined
                   }
+                  onImagePoint={primaryViewerSource ? objectPointHandler(primaryViewerSource.readyKey) : undefined}
+                  selectedOutlineLabel={primaryViewerSource ? selectedOutlineLabel(primaryViewerSource.readyKey) : null}
                 />
               </>
             ))}
@@ -1918,6 +1985,30 @@ export default function ImageViewer() {
           )}
         </p>
 
+        {intensity.available && (
+          <>
+            <h2>Well details</h2>
+            <IntensityMeasurementsPanel
+              sources={viewerSources}
+              table={intensity}
+              displayedTime={displayedTime}
+              timeCount={timeCount}
+            />
+          </>
+        )}
+        {intensity.legacy && measurements.available && (
+          <>
+            <h2>Well details</h2>
+            <MeasurementsPanel
+              sources={viewerSources}
+              readings={measurements.bySource}
+              feature={measurementFeature}
+              onFeatureChange={setMeasurementFeature}
+              inspecting={inspectingObjects}
+              onToggleInspect={() => setInspectingObjects((current) => !current)}
+            />
+          </>
+        )}
         {comparing ? (
           <div
             className="comparison-metadata-grid"

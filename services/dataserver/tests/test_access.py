@@ -211,6 +211,27 @@ def test_annotations_it_cant_write_are_reported_and_qc_stays_configured(
     assert len(context.timed_masks) == 2
 
 
+@pytest.mark.parametrize(("blocked", "other"), [("features", "profiles"), ("profiles", "features")])
+def test_unreadable_measurement_roots_leave_other_products_available(
+    layout: Layout, locks: Locks, served: Any, blocked: str, other: str,
+) -> None:
+    folders = {kind: layout.data / f"private-{kind}" for kind in ("features", "profiles")}
+    for folder in folders.values():
+        folder.mkdir()
+    locks.lock(folders[blocked])
+    settings = layout.settings(
+        **{f"timed_{kind}": {layout.timed: folder} for kind, folder in folders.items()}
+    )
+    client, context = served(settings)
+    handshake = client.get("/api/handshake", headers=AUTH)
+    assert handshake.json()["access_issues"] == [_issue(blocked, collection=layout.timed)]
+    assert not getattr(context, f"timed_{blocked}")
+    assert getattr(context, f"timed_{other}") == {layout.timed.resolve(): folders[other].resolve()}
+    assert context.measurement_private_roots.contains(folders[blocked].resolve())
+    assert folders[blocked].name not in handshake.text
+    assert client.get("/api/fs/list", params={"path": str(layout.data)}, headers=AUTH).is_success
+
+
 def test_a_collection_outside_every_data_root_is_never_opened(
     layout: Layout, locks: Locks, served: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

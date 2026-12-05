@@ -8,11 +8,12 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .context import ServerContext
-from .errors import not_found, translate_path_errors, unprocessable
+from .errors import forbidden, not_found, translate_path_errors, unprocessable
 from .models import DatasetRecord, OmeZarrInfo
 from .omezarr import StoreDescriptor, inspect_store
 from .packed import PackedIndexError, PackedVirtualPath, resolve_packed_virtual_path_in_thread
 from .packed_profiles import PackedDatasetProfile, PackedProfileError
+from .paths import PathForbiddenError
 
 PACKED_PLATE_INFO = OmeZarrInfo(kind="plate", version="0.5", zarr_format=3)
 
@@ -90,6 +91,8 @@ async def linked(ctx: ServerContext, dataset_id: str) -> LinkedDataset:
     record = ctx.registry.get(dataset_id)
     if record is None:
         raise not_found("Dataset is not linked")
+    if ctx.measurement_private_roots.contains_raw(record.path):
+        raise forbidden(PathForbiddenError("Configured measurement folders are not served"))
     packed = await packed_path(ctx, record.path)
     if packed is not None:
         # A packed plate path always names its experiment as well.

@@ -184,6 +184,8 @@ def _profile(
                         "path": cluster_data_root,
                         "masks_root": cluster_data_root.rstrip("/") + "/timed-masks",
                         "segmentation_root": cluster_data_root.rstrip("/") + "/timed-seg",
+                        "features_root": cluster_data_root.rstrip("/") + "/timed-features",
+                        "profiles_root": cluster_data_root.rstrip("/") + "/timed-profiles",
                     },
                     {
                         **idr0080_collection,
@@ -204,6 +206,8 @@ def _profile(
                         "path": local_data_root,
                         "masks_root": str(Path(local_data_root) / "timed-masks"),
                         "segmentation_root": str(Path(local_data_root) / "timed-seg"),
+                        "features_root": str(Path(local_data_root) / "timed-features"),
+                        "profiles_root": str(Path(local_data_root) / "timed-profiles"),
                     },
                     {
                         **idr0080_collection,
@@ -403,9 +407,10 @@ def main() -> int:
     if not real_local and not qc_export.is_dir():
         raise RuntimeError("Run `make test-data` to create the QC export fixture")
     if not real_local and not all(
-        (TEST_DATA / name).is_dir() for name in ("timed-masks", "timed-seg")
+        (TEST_DATA / name).is_dir()
+        for name in ("timed-masks", "timed-seg", "timed-features", "timed-profiles")
     ):
-        raise RuntimeError("Run `make test-data` to create the TIMED mask fixtures")
+        raise RuntimeError("Run `make test-data` to create the TIMED mask and measurement fixtures")
     required_ports = [arguments.connector_port]
     if not arguments.built_ui:
         required_ports.append(arguments.web_port)

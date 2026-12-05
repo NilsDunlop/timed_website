@@ -3,7 +3,7 @@
     "schemas": {
       "AccessIssue": {
         "additionalProperties": false,
-        "description": "A configured path this account can't read, or QC annotations it can't write.\n\n``path`` names only data roots, the metadata folder and collections, which\nprofiles already show; mask and QC folders stay unnamed. ``collection`` is\nthe configured path of the collection the issue belongs to.",
+        "description": "A configured path this account can't read, or QC annotations it can't write.\n\n``path`` names only data roots, the metadata folder and collections, which\nprofiles already show; mask, measurement and QC folders stay unnamed. ``collection`` is\nthe configured path of the collection the issue belongs to.",
         "properties": {
           "collection": {
             "anyOf": [
@@ -23,6 +23,8 @@
               "collection",
               "masks",
               "segmentation",
+              "features",
+              "profiles",
               "qc_export",
               "qc_annotations"
             ],
@@ -164,6 +166,158 @@
           }
         },
         "title": "Capabilities",
+        "type": "object"
+      },
+      "CatalogueFeature": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
+          "availability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availability"
+          },
+          "compartment": {
+            "title": "Compartment",
+            "type": "string"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dmso": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dmso"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ValueFormat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "join_target": {
+            "$ref": "#/components/schemas/MeasurementTarget"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "object": {
+            "title": "Object",
+            "type": "boolean"
+          },
+          "outline": {
+            "$ref": "#/components/schemas/MeasurementTarget"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Parameters",
+            "type": "object"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          },
+          "statistic": {
+            "title": "Statistic",
+            "type": "string"
+          },
+          "subgroup": {
+            "title": "Subgroup",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "well": {
+            "title": "Well",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "subgroup",
+          "label",
+          "compartment",
+          "signal",
+          "statistic",
+          "unit",
+          "definition",
+          "join_target",
+          "outline",
+          "format",
+          "parameters",
+          "well",
+          "object"
+        ],
+        "title": "CatalogueFeature",
         "type": "object"
       },
       "ChannelSummary": {
@@ -355,6 +509,63 @@
           "ome_zarr"
         ],
         "title": "DatasetRecord",
+        "type": "object"
+      },
+      "DmsoBlockStatus": {
+        "enum": [
+          "measured",
+          "unavailable",
+          "ambiguous",
+          "missing_column",
+          "insufficient_controls",
+          "revision_changed"
+        ],
+        "type": "string"
+      },
+      "DmsoBlockValue": {
+        "additionalProperties": false,
+        "properties": {
+          "n_values": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Values"
+          },
+          "n_wells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Wells"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DmsoBlockStatus"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DmsoBlockValue",
         "type": "object"
       },
       "FieldSummary": {
@@ -610,6 +821,74 @@
         "title": "ImageSummary",
         "type": "object"
       },
+      "InspectionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementOutline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primary_nucleus_label": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Nucleus Label"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InspectionStatus"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "InspectionResponse",
+        "type": "object"
+      },
+      "InspectionStatus": {
+        "enum": [
+          "selected",
+          "unmatched",
+          "background",
+          "unavailable",
+          "incompatible_run",
+          "ambiguous",
+          "unsupported"
+        ],
+        "type": "string"
+      },
       "MaskFieldResponse": {
         "additionalProperties": false,
         "description": "One model's object counts for one field: each kind's largest label.",
@@ -723,6 +1002,147 @@
         "title": "MaskModelsResponse",
         "type": "object"
       },
+      "MeasurementCatalogueResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cell_primary_nucleus": {
+            "default": false,
+            "title": "Cell Primary Nucleus",
+            "type": "boolean"
+          },
+          "dmso_excluded_well": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dmso Excluded Well"
+          },
+          "dmso_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dmso Scope"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogueFeature"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "object_status": {
+            "$ref": "#/components/schemas/ProductCoverage"
+          },
+          "pick_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pick Model"
+          },
+          "producer_times": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Producer Times",
+            "type": "array"
+          },
+          "profile_status": {
+            "$ref": "#/components/schemas/ProductCoverage"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "well_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Well Scope"
+          }
+        },
+        "required": [
+          "features",
+          "profile_status",
+          "object_status",
+          "well_scope",
+          "producer_times",
+          "pick_model",
+          "targets"
+        ],
+        "title": "MeasurementCatalogueResponse",
+        "type": "object"
+      },
+      "MeasurementFeature": {
+        "enum": [
+          "Nuc_Intensity_Mean_DNA",
+          "Cell_Intensity_Mean_Actin"
+        ],
+        "type": "string"
+      },
+      "MeasurementOutline": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Bounds",
+            "type": "array"
+          },
+          "data_url": {
+            "title": "Data Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_url",
+          "bounds"
+        ],
+        "title": "MeasurementOutline",
+        "type": "object"
+      },
+      "MeasurementTarget": {
+        "enum": [
+          "cell",
+          "nucleus"
+        ],
+        "type": "string"
+      },
       "MetadataDetailSummary": {
         "additionalProperties": false,
         "properties": {
@@ -741,6 +1161,124 @@
         ],
         "title": "MetadataDetailSummary",
         "type": "object"
+      },
+      "ObjectBlockResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ObjectBlockValue"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "ObjectBlockResponse",
+        "type": "object"
+      },
+      "ObjectBlockStatus": {
+        "enum": [
+          "measured",
+          "null",
+          "missing_column",
+          "unavailable",
+          "ambiguous",
+          "unsupported",
+          "unmatched",
+          "incompatible_target",
+          "no_primary_nucleus"
+        ],
+        "type": "string"
+      },
+      "ObjectBlockValue": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/ObjectBlockStatus"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ObjectBlockValue",
+        "type": "object"
+      },
+      "ObjectMeasurementResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "$ref": "#/components/schemas/MeasurementFeature"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementOutline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ObjectMeasurementStatus"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "feature",
+          "status",
+          "value",
+          "label",
+          "outline"
+        ],
+        "title": "ObjectMeasurementResponse",
+        "type": "object"
+      },
+      "ObjectMeasurementStatus": {
+        "enum": [
+          "measured",
+          "unmatched",
+          "background",
+          "unavailable",
+          "incompatible_run",
+          "ambiguous"
+        ],
+        "type": "string"
       },
       "OmeZarrInfo": {
         "additionalProperties": false,
@@ -1203,6 +1741,14 @@
         ],
         "title": "PlateSummary",
         "type": "object"
+      },
+      "ProductCoverage": {
+        "enum": [
+          "available",
+          "absent",
+          "unsupported"
+        ],
+        "type": "string"
       },
       "QcAnnotationCreateRequest": {
         "additionalProperties": false,
@@ -2010,6 +2556,107 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValueFormat": {
+        "enum": [
+          "scaled",
+          "integrated",
+          "distance",
+          "number",
+          "area",
+          "ratio",
+          "count",
+          "px^3",
+          "px^4",
+          "px^5",
+          "px^6",
+          "px^7",
+          "percent",
+          "fraction",
+          "rad",
+          "cells/px\u00b2",
+          "nuclear diameters"
+        ],
+        "type": "string"
+      },
+      "WellBlockResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "dmso": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DmsoBlockValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dmso"
+          },
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WellBlockValue"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "WellBlockResponse",
+        "type": "object"
+      },
+      "WellBlockStatus": {
+        "enum": [
+          "measured",
+          "no_contributors",
+          "null",
+          "missing_column",
+          "unavailable",
+          "ambiguous",
+          "unsupported",
+          "revision_changed"
+        ],
+        "type": "string"
+      },
+      "WellBlockValue": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WellBlockStatus"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WellBlockValue",
+        "type": "object"
+      },
       "WellFieldsResponse": {
         "additionalProperties": false,
         "properties": {
@@ -2031,6 +2678,107 @@
         ],
         "title": "WellFieldsResponse",
         "type": "object"
+      },
+      "WellMeasurementResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregation": {
+            "const": "median",
+            "title": "Aggregation",
+            "type": "string"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "can_pick": {
+            "title": "Can Pick",
+            "type": "boolean"
+          },
+          "feature": {
+            "$ref": "#/components/schemas/MeasurementFeature"
+          },
+          "n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N"
+          },
+          "pick_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pick Model"
+          },
+          "population": {
+            "const": "all",
+            "title": "Population",
+            "type": "string"
+          },
+          "scale": {
+            "const": "raw_0_1",
+            "title": "Scale",
+            "type": "string"
+          },
+          "scope": {
+            "const": "well",
+            "title": "Scope",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WellMeasurementStatus"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "well": {
+            "title": "Well",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "well",
+          "value",
+          "n",
+          "status",
+          "aggregation",
+          "population",
+          "scope",
+          "scale",
+          "available",
+          "can_pick",
+          "pick_model"
+        ],
+        "title": "WellMeasurementResponse",
+        "type": "object"
+      },
+      "WellMeasurementStatus": {
+        "enum": [
+          "measured",
+          "no_contributors",
+          "unavailable",
+          "ambiguous"
+        ],
+        "type": "string"
       },
       "WellMetadataSummary": {
         "additionalProperties": false,
@@ -2227,7 +2975,7 @@
   },
   "info": {
     "title": "TIMED data server",
-    "version": "0.8.0"
+    "version": "0.9.0.dev0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2744,6 +3492,703 @@
           }
         ],
         "summary": "Dataset Matches"
+      }
+    },
+    "/api/datasets/{dataset_id}/measurements/catalogue": {
+      "get": {
+        "operationId": "measurement_catalogue_api_datasets__dataset_id__measurements_catalogue_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "well",
+            "required": true,
+            "schema": {
+              "maxLength": 16,
+              "pattern": "^[A-Za-z]+[0-9]+$",
+              "title": "Well",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Site",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Measurement families to describe",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "default": "Intensity",
+              "description": "Measurement families to describe",
+              "enum": [
+                "Intensity",
+                "AreaShape",
+                "RadialDistribution",
+                "Texture",
+                "Colocalization",
+                "Granularity",
+                "Neighbors",
+                "Organization",
+                "Count",
+                "all"
+              ],
+              "title": "Family",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementCatalogueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Measurement Catalogue"
+      }
+    },
+    "/api/datasets/{dataset_id}/measurements/inspect": {
+      "get": {
+        "operationId": "measurement_inspect_api_datasets__dataset_id__measurements_inspect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "well",
+            "required": true,
+            "schema": {
+              "maxLength": 16,
+              "pattern": "^[A-Za-z]+[0-9]+$",
+              "title": "Well",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Site",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Displayed image's zero-based frame index",
+            "in": "query",
+            "name": "t",
+            "required": true,
+            "schema": {
+              "description": "Displayed image's zero-based frame index",
+              "minimum": 0,
+              "title": "T",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cell",
+                "nucleus"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "x",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "y",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Y",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Measurement Inspect"
+      }
+    },
+    "/api/datasets/{dataset_id}/measurements/object-block": {
+      "get": {
+        "operationId": "measurement_object_block_api_datasets__dataset_id__measurements_object_block_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "well",
+            "required": true,
+            "schema": {
+              "maxLength": 16,
+              "pattern": "^[A-Za-z]+[0-9]+$",
+              "title": "Well",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Site",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Displayed image's zero-based frame index",
+            "in": "query",
+            "name": "t",
+            "required": true,
+            "schema": {
+              "description": "Displayed image's zero-based frame index",
+              "minimum": 0,
+              "title": "T",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cell",
+                "nucleus"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "selection",
+            "required": true,
+            "schema": {
+              "pattern": "^[1-9][0-9]{0,19}\\.[a-f0-9]{64}$",
+              "title": "Selection",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated exact IDs, 1 to 25 features per block",
+            "in": "query",
+            "name": "features",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated exact IDs, 1 to 25 features per block",
+              "maxLength": 2500,
+              "title": "Features",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectBlockResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Measurement Object Block"
+      }
+    },
+    "/api/datasets/{dataset_id}/measurements/pick": {
+      "get": {
+        "operationId": "measurement_pick_api_datasets__dataset_id__measurements_pick_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "well",
+            "required": true,
+            "schema": {
+              "maxLength": 16,
+              "pattern": "^[A-Za-z]+[0-9]+$",
+              "title": "Well",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Site",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Displayed image's zero-based frame index",
+            "in": "query",
+            "name": "t",
+            "required": true,
+            "schema": {
+              "description": "Displayed image's zero-based frame index",
+              "minimum": 0,
+              "title": "T",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "feature",
+            "required": true,
+            "schema": {
+              "enum": [
+                "Nuc_Intensity_Mean_DNA",
+                "Cell_Intensity_Mean_Actin"
+              ],
+              "title": "Feature",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "x",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "y",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Y",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectMeasurementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Measurement Pick"
+      }
+    },
+    "/api/datasets/{dataset_id}/measurements/well": {
+      "get": {
+        "operationId": "measurement_well_api_datasets__dataset_id__measurements_well_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "well",
+            "required": true,
+            "schema": {
+              "maxLength": 16,
+              "pattern": "^[A-Za-z]+[0-9]+$",
+              "title": "Well",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Site",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Displayed image's zero-based frame index",
+            "in": "query",
+            "name": "t",
+            "required": true,
+            "schema": {
+              "description": "Displayed image's zero-based frame index",
+              "minimum": 0,
+              "title": "T",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "feature",
+            "required": true,
+            "schema": {
+              "enum": [
+                "Nuc_Intensity_Mean_DNA",
+                "Cell_Intensity_Mean_Actin"
+              ],
+              "title": "Feature",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WellMeasurementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Measurement Well"
+      }
+    },
+    "/api/datasets/{dataset_id}/measurements/well-block": {
+      "get": {
+        "operationId": "measurement_well_block_api_datasets__dataset_id__measurements_well_block_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "well",
+            "required": true,
+            "schema": {
+              "maxLength": 16,
+              "pattern": "^[A-Za-z]+[0-9]+$",
+              "title": "Well",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Site",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Displayed image's zero-based frame index",
+            "in": "query",
+            "name": "t",
+            "required": true,
+            "schema": {
+              "description": "Displayed image's zero-based frame index",
+              "minimum": 0,
+              "title": "T",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated exact IDs, 1 to 25 features per block",
+            "in": "query",
+            "name": "features",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated exact IDs, 1 to 25 features per block",
+              "maxLength": 2500,
+              "title": "Features",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Read well values or the published hourly DMSO reference",
+            "in": "query",
+            "name": "product",
+            "required": false,
+            "schema": {
+              "default": "well",
+              "description": "Read well values or the published hourly DMSO reference",
+              "enum": [
+                "well",
+                "dmso"
+              ],
+              "title": "Product",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expected well profile scope from the catalogue",
+            "in": "query",
+            "name": "well_scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expected well profile scope from the catalogue",
+              "title": "Well Scope"
+            }
+          },
+          {
+            "description": "Expected DMSO scope from the catalogue",
+            "in": "query",
+            "name": "dmso_scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expected DMSO scope from the catalogue",
+              "title": "Dmso Scope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WellBlockResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Measurement Well Block"
       }
     },
     "/api/datasets/{dataset_id}/metadata": {

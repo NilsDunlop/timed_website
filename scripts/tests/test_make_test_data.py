@@ -146,6 +146,14 @@ def test_generator_mirrors_inventory_and_writes_native_ome_formats(tmp_path: Pat
             skip_field: "no Zarr metadata and no *.zarr inside",
         },
         {
+            "path": str(tmp_path / "timed-features"),
+            skip_field: "no Zarr metadata and no *.zarr inside",
+        },
+        {
+            "path": str(tmp_path / "timed-profiles"),
+            skip_field: "no Zarr metadata and no *.zarr inside",
+        },
+        {
             # Production runs sit below plain plate folders, not *.zarr stores.
             "path": str(tmp_path / "timed-seg"),
             skip_field: "no Zarr metadata and no *.zarr inside",

@@ -28,6 +28,10 @@ from .timed_mask_config import (
     mask_private_folders,
     resolve_timed_mask_mappings,
 )
+from .timed_measurement_config import (
+    measurement_private_folders,
+    resolve_timed_measurement_mappings,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +53,9 @@ class ServerContext:
     masks: MaskReader
     timed_masks: tuple[TimedMaskMapping, ...]
     mask_private_roots: PrivateFolders
+    timed_features: Mapping[Path, Path]
+    timed_profiles: Mapping[Path, Path]
+    measurement_private_roots: PrivateFolders
     access_issues: tuple[AccessIssue, ...]
 
     @classmethod
@@ -59,7 +66,7 @@ class ServerContext:
         if settings.mask_cache_mb <= 0:
             raise ValueError("Mask cache size must be greater than zero")
         # What this account can't read stays out of service and is reported;
-        # every configured QC and mask folder stays private all the same.
+        # configured auxiliary folders stay private whichever ones can be read.
         access = check_startup_access(settings)
         guard = RootGuard(access.data_roots, allow_empty=True)
         qc_paths = resolve_qc_path_configs(access.qc_paths, guard)
@@ -84,6 +91,11 @@ class ServerContext:
             masks=MaskReader(cache_bytes=settings.mask_cache_mb * 1024 * 1024),
             timed_masks=timed_masks,
             mask_private_roots=mask_private_folders(settings.timed_masks, guard),
+            timed_features=resolve_timed_measurement_mappings(access.timed_features, guard),
+            timed_profiles=resolve_timed_measurement_mappings(access.timed_profiles, guard),
+            measurement_private_roots=measurement_private_folders(
+                (*settings.timed_features.values(), *settings.timed_profiles.values()), guard
+            ),
             access_issues=access.issues,
         )
 

@@ -36,11 +36,23 @@ from ..omezarr import (
 )
 from ..timed_mask_config import MaskLayout
 from ..timed_mask_layout import TimedMaskFolder, plate_folders
-from ..timed_masks import TimedMaskArray, has_array, read_plane
+from ..timed_masks import TimedMaskArray, confined, has_array, read_plane
 from .base import MaskField
 from .native import NativeStoreReader
 
 _WELL = re.compile(r"[A-Z]+[0-9]+")
+TIMED_PRODUCTION_MODEL = "R4_cpsam_dS_corrected"
+
+
+def _image_field(plate: Path, field: MaskField) -> Path | None:
+    try:
+        resolved_plate = plate.resolve(strict=True)
+        resolved = (plate / f"{field.well}_s{field.site}.zarr").resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if resolved == resolved_plate or not resolved.is_relative_to(resolved_plate):
+        return None
+    return resolved if resolved.is_dir() else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +71,7 @@ class TimedMaskModel:
 
 TIMED_MASK_MODELS = (
     TimedMaskModel(
-        tag="R4_cpsam_dS_corrected",
+        tag=TIMED_PRODUCTION_MODEL,
         layout="production",
         arrays=(("nuclei", "R4_cpsam_dS_corrected_nuclei"), ("cells", "R4_cpsam_dS_corrected")),
         recipe="Cellpose-SAM cells (TiLu-corrected 505 + raw 625 nm)",
@@ -121,9 +133,7 @@ class TimedMaskSource:
         self._masks = masks
         self._plate = plate
         self._offered = tuple(
-            (model, folders[model.layout])
-            for model in TIMED_MASK_MODELS
-            if model.layout in folders
+            (model, folders[model.layout]) for model in TIMED_MASK_MODELS if model.layout in folders
         )
 
     def field(self, well: str, site: int) -> MaskField:
@@ -133,14 +143,7 @@ class TimedMaskSource:
         return MaskField(canonical, site)
 
     def _image_field(self, field: MaskField) -> Path | None:
-        try:
-            plate = self._plate.resolve(strict=True)
-            resolved = (self._plate / f"{field.well}_s{field.site}.zarr").resolve(strict=True)
-        except OSError:
-            return None
-        if resolved == plate or not resolved.is_relative_to(plate) or not resolved.is_dir():
-            return None
-        return resolved
+        return _image_field(self._plate, field)
 
     @staticmethod
     def _holds(model: TimedMaskModel, folder: TimedMaskFolder, field: MaskField) -> bool:
@@ -155,9 +158,7 @@ class TimedMaskSource:
         if field is None or self._image_field(field) is None:
             return []
         covering = [
-            (model, folder)
-            for model, folder in self._offered
-            if self._holds(model, folder, field)
+            (model, folder) for model, folder in self._offered if self._holds(model, folder, field)
         ]
         return [
             MaskModelEntry(
@@ -257,12 +258,32 @@ class TimedMaskSource:
             raise MaskNotFoundError(f"No {kind} mask for {field.well} site {field.site}")
         return TimedMaskPlane(self._masks, array, kind, self._check_timepoint(array, timepoint))
 
+    def production_plane(
+        self, field: MaskField, kind: str, t: int, plan_digest: str
+    ) -> TimedMaskPlane | None:
+        """Open the compartment's production plane only for the recorded plan."""
+        model, folder = self._model(TIMED_PRODUCTION_MODEL)
+        run = dict(model.arrays)[kind]
+        plan = confined(
+            folder.run_directory(field.well, field.site, run) / "plan.json", folder.root
+        )
+        if plan is None or not plan.is_file():
+            return None
+        with plan.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != plan_digest:
+                return None
+        return self.open_plane(model.tag, field, kind, t)
+
 
 class TimedCollectionReader(NativeStoreReader):
     """A TIMED plate folder; each field appears as a virtual OME-Zarr group."""
 
     def _virtual_resource(self, resource_path: str) -> VirtualResource | None:
         return collection_resource(self.dataset.path, resource_path)
+
+    def image_field(self, field: MaskField) -> Path | None:
+        """Resolve a field without depending on any configured mask folders."""
+        return _image_field(self.dataset.path, field)
 
     def mask_source(self) -> TimedMaskSource | None:
         folders = plate_folders(self.ctx.timed_masks, self.dataset.path)

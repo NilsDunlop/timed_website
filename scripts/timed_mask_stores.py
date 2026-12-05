@@ -44,8 +44,9 @@ _ROW_SPACING = 96
 TIMED_SEGMENTATION_DIRECTORY = "timed-seg"
 CELL_RUN = "R4_cpsam_dS_corrected"
 NUCLEUS_RUN = "R4_cpsam_dS_corrected_nuclei"
-# The four exported fields, then one that only the production run covers.
-SEGMENTED_FIELDS = (*MASKED_FIELDS, ("test_plate", "A02", 2))
+# The four exported fields, then the production-only test and measurement fields.
+SEGMENTED_FIELDS = (*MASKED_FIELDS, ("test_plate", "A02", 2), ("test_plate", "B01", 2))
+MEASUREMENT_FIELD_INDEX = SEGMENTED_FIELDS.index(("test_plate", "B01", 1))
 _PRODUCTION_SHIFT = 8
 
 
@@ -94,28 +95,22 @@ def frame_labels(field_index: int, t: int, height: int, width: int) -> np.ndarra
 
 def frame_nuclei(field_index: int, t: int, height: int, width: int) -> np.ndarray:
     """One frame's nuclei, centred in every cell but the last."""
-    return _discs(
-        field_index, t, nucleus_count(field_index, t), NUCLEUS_RADIUS, (height, width)
-    )
+    return _discs(field_index, t, nucleus_count(field_index, t), NUCLEUS_RADIUS, (height, width))
 
 
 def field_labels(field_index: int, timepoints: int, height: int, width: int) -> np.ndarray:
     """Every frame of one field's cell masks, as (t, y, x)."""
-    return np.stack(
-        [frame_labels(field_index, t, height, width) for t in range(timepoints)]
-    )
+    return np.stack([frame_labels(field_index, t, height, width) for t in range(timepoints)])
 
 
 def field_nuclei(field_index: int, timepoints: int, height: int, width: int) -> np.ndarray:
     """Every frame of one field's nucleus masks, as (t, y, x)."""
-    return np.stack(
-        [frame_nuclei(field_index, t, height, width) for t in range(timepoints)]
-    )
+    return np.stack([frame_nuclei(field_index, t, height, width) for t in range(timepoints)])
 
 
 def production_frame_labels(field_index: int, t: int, height: int, width: int) -> np.ndarray:
     """One frame of the production run's cell discs, a little lower than the export's."""
-    return _discs(
+    labels = _discs(
         field_index,
         t,
         production_cell_count(field_index, t),
@@ -123,11 +118,20 @@ def production_frame_labels(field_index: int, t: int, height: int, width: int) -
         (height, width),
         _PRODUCTION_SHIFT,
     )
+    return _reuse_measurement_labels(labels, field_index, t)
+
+
+def _reuse_measurement_labels(labels: np.ndarray, field_index: int, t: int) -> np.ndarray:
+    if field_index == MEASUREMENT_FIELD_INDEX and t == 2:
+        first = labels == 1
+        labels[labels == 2] = 1
+        labels[first] = 2
+    return labels
 
 
 def production_frame_nuclei(field_index: int, t: int, height: int, width: int) -> np.ndarray:
     """One frame of the production nuclei, centred in every cell but the last."""
-    return _discs(
+    labels = _discs(
         field_index,
         t,
         production_nucleus_count(field_index, t),
@@ -135,6 +139,13 @@ def production_frame_nuclei(field_index: int, t: int, height: int, width: int) -
         (height, width),
         _PRODUCTION_SHIFT,
     )
+    if field_index == MEASUREMENT_FIELD_INDEX:
+        # The first nucleus protrudes into the second cell while its centroid
+        # stays in the first. The DNA pick uses the nucleus plane.
+        x = RADIUS + 16 + 40 * t + 8 * field_index
+        labels[56:135, x - 3 : x + 4] = 1
+        labels[125:135, x - 7 : x + 8] = 1
+    return _reuse_measurement_labels(labels, field_index, t)
 
 
 def write_mask_array(

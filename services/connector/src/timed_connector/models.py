@@ -14,7 +14,14 @@ USERNAME_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$"
 USERNAME_PROBLEM = "Enter only the login name: letters, digits, '.', '_' or '-'"
 USERNAME_PLACEHOLDER = "{username}"
 """Replaced with the connecting user's name in the per-user paths of Slurm profiles."""
-_PLACEHOLDER_COLLECTION_FIELDS = ("qc_export", "qc_annotations", "masks_root", "segmentation_root")
+_MEASUREMENT_FIELDS = ("features_root", "profiles_root")
+_PLACEHOLDER_COLLECTION_FIELDS = (
+    "qc_export",
+    "qc_annotations",
+    "masks_root",
+    "segmentation_root",
+    *_MEASUREMENT_FIELDS,
+)
 
 
 class ApiModel(BaseModel):
@@ -41,6 +48,10 @@ class CollectionConfig(ApiModel):
     """A read-only folder mirroring this TIMED collection's plates and fields."""
     segmentation_root: str | None = Field(default=None, min_length=1, exclude=True)
     """A read-only folder of production segmentation runs for this TIMED collection."""
+    features_root: str | None = Field(default=None, min_length=1, exclude=True)
+    """The read-only v1 object feature export for this TIMED collection."""
+    profiles_root: str | None = Field(default=None, min_length=1, exclude=True)
+    """The read-only v1 well profile export for this TIMED collection."""
 
     @computed_field
     @property
@@ -61,6 +72,11 @@ class CollectionConfig(ApiModel):
             for folder in (self.masks_root, self.segmentation_root)
         ):
             raise ValueError("Mask mapping paths must not contain '='")
+        if any(
+            folder is not None and "=" in self.path + folder
+            for folder in (self.features_root, self.profiles_root)
+        ):
+            raise ValueError("Measurement mapping paths must not contain '='")
         return self
 
 
@@ -123,12 +139,8 @@ class Profile(ApiModel):
                         f"Collection {collection.id!r} path must be inside a data root: "
                         f"{collection.path}"
                     )
-                for field_name, value in (
-                    ("qc_export", collection.qc_export),
-                    ("qc_annotations", collection.qc_annotations),
-                    ("masks_root", collection.masks_root),
-                    ("segmentation_root", collection.segmentation_root),
-                ):
+                for field_name in _PLACEHOLDER_COLLECTION_FIELDS:
+                    value = getattr(collection, field_name)
                     if value is None:
                         continue
                     if not PurePosixPath(posixpath.normpath(value)).is_absolute():
@@ -141,26 +153,11 @@ class Profile(ApiModel):
                 collection.model_copy(
                     update={
                         "path": str(_normalized_local_path(collection.path)),
-                        "qc_export": (
-                            str(_normalized_local_path(collection.qc_export))
-                            if collection.qc_export is not None
-                            else None
-                        ),
-                        "qc_annotations": (
-                            str(_normalized_local_path(collection.qc_annotations))
-                            if collection.qc_annotations is not None
-                            else None
-                        ),
-                        "masks_root": (
-                            str(_normalized_local_path(collection.masks_root))
-                            if collection.masks_root is not None
-                            else None
-                        ),
-                        "segmentation_root": (
-                            str(_normalized_local_path(collection.segmentation_root))
-                            if collection.segmentation_root is not None
-                            else None
-                        ),
+                        **{
+                            name: str(_normalized_local_path(value))
+                            for name in _PLACEHOLDER_COLLECTION_FIELDS
+                            if (value := getattr(collection, name)) is not None
+                        },
                     }
                 )
                 for collection in self.collections
@@ -183,6 +180,14 @@ class Profile(ApiModel):
                 ):
                     raise ValueError(
                         "Mask mapping paths must not contain '=' after local path normalization"
+                    )
+                if any(
+                    folder is not None and "=" in collection.path + folder
+                    for folder in (collection.features_root, collection.profiles_root)
+                ):
+                    raise ValueError(
+                        "Measurement mapping paths must not contain '=' "
+                        "after local path normalization"
                     )
         return self
 
@@ -213,7 +218,8 @@ class Profile(ApiModel):
         if elsewhere:
             raise ValueError(
                 "{username} is allowed only in metadata_root and in a collection's "
-                "qc_export, qc_annotations, masks_root and segmentation_root; found in "
+                + ", ".join(_PLACEHOLDER_COLLECTION_FIELDS)
+                + "; found in "
                 + ", ".join(elsewhere)
             )
 

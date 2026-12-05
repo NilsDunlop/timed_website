@@ -17,9 +17,10 @@ import uvicorn
 
 from . import API_VERSION, __version__
 from .app import ServerSettings, create_app
-from .qc_config import QcConfigurationError, parse_qc_path_configs
+from .qc_config import parse_qc_path_configs
 from .registry import atomic_json_write
-from .timed_mask_config import MaskConfigurationError, parse_timed_mask_mappings
+from .timed_mask_config import parse_timed_mask_mappings
+from .timed_measurement_config import parse_timed_measurement_mappings
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -84,6 +85,20 @@ def _parser() -> argparse.ArgumentParser:
         metavar="COLLECTION=FOLDER",
         help="read-only folder of a TIMED collection's production segmentation runs; "
         "may be repeated",
+    )
+    serve_parser.add_argument(
+        "--timed-features",
+        action="append",
+        default=[],
+        metavar="COLLECTION=FOLDER",
+        help="read-only v1 TIMED object feature export; may be repeated",
+    )
+    serve_parser.add_argument(
+        "--timed-profiles",
+        action="append",
+        default=[],
+        metavar="COLLECTION=FOLDER",
+        help="read-only v1 TIMED well profile export; may be repeated",
     )
     serve_parser.add_argument(
         "--collection",
@@ -206,7 +221,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         timed_masks = parse_timed_mask_mappings(args.timed_masks) + parse_timed_mask_mappings(
             args.timed_segmentation, layout="production"
         )
-    except (QcConfigurationError, MaskConfigurationError) as exc:
+        timed_features = parse_timed_measurement_mappings(args.timed_features, "--timed-features")
+        timed_profiles = parse_timed_measurement_mappings(args.timed_profiles, "--timed-profiles")
+    except ValueError as exc:
         parser.error(str(exc))
     settings = ServerSettings(
         data_roots=tuple(args.data_root),
@@ -218,6 +235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         mask_cache_mb=args.mask_cache_mb,
         timed_masks=timed_masks,
         collections=tuple(args.collection),
+        timed_features=timed_features,
+        timed_profiles=timed_profiles,
     )
     if settings.packed_cache_mb <= 0:
         raise SystemExit("--packed-cache-mb must be greater than zero")

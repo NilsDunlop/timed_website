@@ -105,9 +105,10 @@ def test_the_production_model_comes_first_beside_the_export(
     for well, site in (("A01", 1), ("A02", 1), ("b01", 1)):
         listing = _get(client, plate, "masks", well=well, site=site).json()
         assert listing == {"models": [PRODUCTION, MASKS_RAW]}
-    # A field that only the production run covers offers it alone.
-    assert _get(client, plate, "masks", well="A02", site=2).json() == {"models": [PRODUCTION]}
-    for well, site in (("A01", 2), ("B01", 2), ("B02", 1)):
+    # Fields that only the production run covers offer it alone.
+    for well in ("A02", "B01"):
+        assert _get(client, plate, "masks", well=well, site=2).json() == {"models": [PRODUCTION]}
+    for well, site in (("A01", 2), ("B02", 1)):
         assert _get(client, plate, "masks", well=well, site=site).json() == {"models": []}
     other = _link(client, data_root / "test_plate_2.zarr")
     listing = _get(client, other, "masks", well="B01", site=1).json()

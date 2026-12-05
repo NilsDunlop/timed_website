@@ -30,6 +30,11 @@ if __package__:
         write_fixture_timed_masks,
         write_fixture_timed_segmentation,
     )
+    from .timed_measurement_stores import (
+        TIMED_FEATURES_DIRECTORY,
+        TIMED_PROFILES_DIRECTORY,
+        write_fixture_timed_measurements,
+    )
 else:  # Run directly as scripts/make_test_data.py.
     from mask_stores import write_fixture_mask_stores, write_reader_decoys
     from timed_mask_stores import (
@@ -37,6 +42,11 @@ else:  # Run directly as scripts/make_test_data.py.
         TIMED_SEGMENTATION_DIRECTORY,
         write_fixture_timed_masks,
         write_fixture_timed_segmentation,
+    )
+    from timed_measurement_stores import (
+        TIMED_FEATURES_DIRECTORY,
+        TIMED_PROFILES_DIRECTORY,
+        write_fixture_timed_measurements,
     )
 
 TIMEPOINTS = 6
@@ -322,13 +332,16 @@ def _replace_packed_fixture_directory(output: Path) -> Path:
     return target
 
 
-def _replace_timed_masks_directory(output: Path, name: str = TIMED_MASKS_DIRECTORY) -> None:
-    if name not in (TIMED_MASKS_DIRECTORY, TIMED_SEGMENTATION_DIRECTORY):
-        raise ValueError(f"Refusing to replace an unexpected mask folder: {name}")
+def _remove_generated_timed_directory(output: Path, name: str) -> None:
+    if name not in (
+        TIMED_MASKS_DIRECTORY,
+        TIMED_SEGMENTATION_DIRECTORY,
+        TIMED_FEATURES_DIRECTORY,
+        TIMED_PROFILES_DIRECTORY,
+    ):
+        raise ValueError(f"Refusing to replace an unexpected TIMED fixture folder: {name}")
     target = output / name
-    resolved_output = output.resolve()
-    resolved_target = target.resolve()
-    if resolved_target.parent != resolved_output or target.name != name:
+    if target.resolve() != output.resolve() / name:
         raise ValueError(f"Refusing to replace unexpected path: {target}")
     if target.exists():
         shutil.rmtree(target)
@@ -1485,12 +1498,15 @@ def generate_test_data(
             directory=GENERATED_NEXT_QC_EXPORT_DIRECTORY,
             variant="next",
         )
-        _replace_timed_masks_directory(output)
+        _remove_generated_timed_directory(output, TIMED_MASKS_DIRECTORY)
         write_fixture_timed_masks(output, timepoints=TIMEPOINTS, height=HEIGHT, width=WIDTH)
-        _replace_timed_masks_directory(output, TIMED_SEGMENTATION_DIRECTORY)
+        _remove_generated_timed_directory(output, TIMED_SEGMENTATION_DIRECTORY)
         write_fixture_timed_segmentation(
             output, timepoints=TIMEPOINTS, height=HEIGHT, width=WIDTH
         )
+        _remove_generated_timed_directory(output, TIMED_FEATURES_DIRECTORY)
+        _remove_generated_timed_directory(output, TIMED_PROFILES_DIRECTORY)
+        write_fixture_timed_measurements(output)
 
 
 def _parser() -> argparse.ArgumentParser:

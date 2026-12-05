@@ -29,6 +29,8 @@ AccessIssueKind = Literal[
     "collection",
     "masks",
     "segmentation",
+    "features",
+    "profiles",
     "qc_export",
     "qc_annotations",
 ]
@@ -38,7 +40,7 @@ class AccessIssue(ApiModel):
     """A configured path this account can't read, or QC annotations it can't write.
 
     ``path`` names only data roots, the metadata folder and collections, which
-    profiles already show; mask and QC folders stay unnamed. ``collection`` is
+    profiles already show; mask, measurement and QC folders stay unnamed. ``collection`` is
     the configured path of the collection the issue belongs to.
     """
 

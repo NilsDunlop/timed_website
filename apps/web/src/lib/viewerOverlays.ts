@@ -11,6 +11,7 @@ export type ViewerOverlay = {
   /** A short name such as `outline`; it becomes part of the layer id. */
   kind: string;
   image: BitmapLayerProps["image"];
+  bounds?: [number, number, number, number];
 };
 
 /** Viv draws a layer only in the views whose id it contains, here the detail view. */
@@ -23,7 +24,7 @@ export function overlayBounds(source: Source): [number, number, number, number] 
   return [0, axisSize(source, "y"), axisSize(source, "x"), 0];
 }
 
-/** One unpickable bitmap per overlay over the whole field, with a shared opacity. */
+/** One unpickable bitmap per overlay, in full-resolution pixels. */
 export function viewerOverlayLayers(
   source: Source,
   overlays: readonly ViewerOverlay[],
@@ -35,7 +36,7 @@ export function viewerOverlayLayers(
       new BitmapLayer({
         id: overlayLayerId(overlay.kind),
         image: overlay.image,
-        bounds,
+        bounds: overlay.bounds ?? bounds,
         opacity,
         pickable: false,
         // Nearest magnification keeps one-pixel outlines crisp when zoomed in.

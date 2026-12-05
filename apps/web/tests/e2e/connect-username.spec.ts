@@ -97,7 +97,8 @@ test("a Slurm profile asks for a username, sends it and remembers it", async ({ 
   await connect.click();
   await expect.poll(() => sent).toEqual([{ profile_id: "cluster", username: "alice" }]);
   // After a failed attempt the field is back, and Enter connects as the button does.
-  await page.getByLabel("Username").press("Enter");
+  await expect(username).toBeEditable();
+  await username.press("Enter");
   await expect.poll(() => sent.length).toBe(2);
 
   await page.reload();
