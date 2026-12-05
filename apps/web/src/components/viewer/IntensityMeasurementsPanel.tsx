@@ -685,7 +685,12 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
   }, [rows, showFeatures]);
 
   const comparing = sources.length > 1;
-  const sourceDetails = sources.map((source, index) => ({ source, letter: "ABCD"[index] }));
+  const sourceDetails = sources.map((source, index) => {
+    const letter = "ABCD"[index];
+    // Keep the pane letter with “median” when the comparison headers wrap.
+    const suffix = comparing ? `\u00a0(${letter})` : "";
+    return { source, letter, wellHeading: `Well median${suffix}`, dmsoHeading: `DMSO median${suffix}` };
+  });
   const columnCount = 4 + sourceDetails.length * (hasDmso ? 2 : 1);
   const selectedSource = sourceDetails.find(({ source }) => source.readyKey === current?.key);
   const activePane = sourceDetails.find(({ source }) => source.readyKey === activeSource?.readyKey);
@@ -845,25 +850,25 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                     <ColumnFilter title="Signal" options={table.signalOptions} label={measurementSignalLabel}
                       values={table.signals} apply={table.setSignals} />
                   </th>
-                  {sourceDetails.map(({ source, letter }) => (
+                  {sourceDetails.map(({ source, wellHeading, dmsoHeading }) => (
                     <Fragment key={source.readyKey}>
                       <th scope="col" className="intensity-number"
-                        aria-label={comparing ? `Well median (${letter})` : "Well median"}
+                        aria-label={wellHeading}
                         aria-sort={numericReady && source.readyKey === activeSource?.readyKey ? ariaSort(numeric.well.order) : undefined}>
                         {source.readyKey === activeSource?.readyKey ? (
-                          <NumericFilter title={comparing ? `Well median (${letter})` : "Well median"} name="Well median"
+                          <NumericFilter title={wellHeading} name="Well median"
                             column="well" numeric={numeric} scope={numericScope} />
-                        ) : `Well median (${letter})`}
+                        ) : wellHeading}
                       </th>
                       {hasDmso && (
                         <th scope="col" className="intensity-number intensity-dmso"
-                          aria-label={comparing ? `DMSO median (${letter})` : "DMSO median"}
+                          aria-label={dmsoHeading}
                           aria-sort={numericReady && source.readyKey === activeSource?.readyKey ? ariaSort(numeric.dmso.order) : undefined}
                           aria-describedby={dmsoHelpId} title={DMSO_HELP}>
                           {source.readyKey === activeSource?.readyKey ? (
-                            <NumericFilter title={comparing ? `DMSO median (${letter})` : "DMSO median"} name="DMSO median"
+                            <NumericFilter title={dmsoHeading} name="DMSO median"
                               column="dmso" numeric={numeric} scope={numericScope} />
-                          ) : `DMSO median (${letter})`}
+                          ) : dmsoHeading}
                         </th>
                       )}
                     </Fragment>

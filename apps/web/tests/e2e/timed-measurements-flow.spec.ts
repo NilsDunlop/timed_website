@@ -1936,6 +1936,47 @@ test("TIMED C1d orders comparison rows by the active pane and fits the narrow de
   await disconnect(page);
 });
 
+for (const paneCount of [2, 4]) {
+  test(`TIMED keeps median headings readable in a ${paneCount}-pane comparison`, async ({ page }) => {
+    await mockDmsoCoverage(page, () => ({ scope: DMSO_FULL_SCOPE }));
+    await page.route(isDmsoBlock, (route) => route.fulfill({
+      json: dmsoBlock(new URL(route.request().url()).searchParams, {}, dmsoCenter(0.5, 14)),
+    }));
+    const fields = ["B01_s2.zarr", "A01_s1.zarr", "A02_s1.zarr"].slice(0, paneCount - 1);
+    const panel = await openIntensityComparison(page, fields);
+    const headers = panel.getByRole("columnheader", { name: /^(Well|DMSO) median/ });
+    await expect(headers).toHaveCount(paneCount * 2);
+    for (const width of [1440, 1200, 720]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const active of ["A", paneCount === 2 ? "B" : "D"]) {
+        await panel.getByRole("button", { name: `Pane ${active}`, exact: true }).click();
+        const activeHeader = panel.getByRole("columnheader", { name: `DMSO median (${active})`, exact: true });
+        const trigger = activeHeader.getByRole("button", { name: "Filter DMSO median" });
+        await expect(trigger).toBeVisible();
+        const wrapped = await headers.evaluateAll((cells) => cells.flatMap((cell) => {
+          const label = cell.querySelector(".intensity-column-heading > span") ?? cell;
+          const text = label.firstChild!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          range.setStart(text, text.textContent!.indexOf("median"));
+          return range.getClientRects().length > 1 ? [text.textContent] : [];
+        }));
+        expect(wrapped, `Stranded pane letters at ${width}px, pane ${active} active`).toEqual([]);
+        if (paneCount === 2 && width === 1440) {
+          const scroll = panel.getByTestId("measurement-scroll");
+          expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+          await trigger.press("Enter");
+          const dialog = activeHeader.getByRole("dialog");
+          await expect(dialog).toContainText(`Pane ${active}`);
+          await dialog.press("Escape");
+          await expect(trigger).toBeFocused();
+        }
+      }
+    }
+    await disconnect(page);
+  });
+}
+
 test("TIMED C1f shares a treated reference across wells and rejects an old-hour reply", async ({ page }) => {
   const references = measurementRequests(page, "well-block", "dmso");
   const geometry = measurementRequests(page, "inspect");

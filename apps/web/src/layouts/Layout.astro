@@ -1856,6 +1856,10 @@ const { title } = Astro.props;
     text-align: right;
   }
 
+  .intensity-table th.intensity-number {
+    white-space: normal;
+  }
+
   .intensity-table .intensity-dmso {
     min-inline-size: 5rem;
     white-space: normal;
@@ -1874,10 +1878,6 @@ const { title } = Astro.props;
 
     .intensity-table:has(th:nth-child(5).intensity-dmso + th:last-child) tbody th {
       min-inline-size: 8.75rem;
-    }
-
-    .intensity-table:has(th:nth-child(5).intensity-dmso + th:last-child) thead .intensity-number {
-      white-space: normal;
     }
 
     .intensity-table:has(th:nth-child(5).intensity-dmso + th:last-child) .intensity-feature-unit {
