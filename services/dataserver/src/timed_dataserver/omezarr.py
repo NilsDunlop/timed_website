@@ -12,6 +12,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from sys import float_info
 from typing import Any, Literal
 
 from .file_memo import FileMemo
@@ -515,43 +516,64 @@ def native_image_summary(store: Path, image_path: str = "") -> ImageSummary:
     )
 
 
-def _bare_image_summary(store: Path, field: Path) -> ImageSummary:
-    metadata = _timed_field_metadata(field)
-    raw_attributes = metadata.get("attributes")
-    timed = raw_attributes.get("timed", {}) if isinstance(raw_attributes, dict) else {}
-    axes = timed.get("axes") if isinstance(timed, dict) else None
-    wavelengths = timed.get("channels_nm") if isinstance(timed, dict) else None
+def _opera_calibration(
+    timed: dict[str, Any], channel_count: int, field: Path
+) -> tuple[list[str], float]:
+    names = timed.get("channel_names")
+    if (
+        not isinstance(names, list)
+        or len(names) != channel_count
+        or any(not isinstance(name, str) or not name.strip() for name in names)
+        or len({name.strip() for name in names}) != channel_count
+    ):
+        raise OmeZarrError(
+            f"Opera field channel_names must give each stored channel a unique name: {field.name}"
+        )
+    pixel_size = timed.get("px_size_um")
+    if (
+        isinstance(pixel_size, bool)
+        or not isinstance(pixel_size, (int, float))
+        or not 0 < pixel_size <= float_info.max
+    ):
+        raise OmeZarrError(f"Opera field px_size_um must be finite and positive: {field.name}")
+    return names, float(pixel_size)
+
+
+def _bare_image_summary(field: Path, metadata: dict[str, Any]) -> ImageSummary:
+    timed = metadata["attributes"]["timed"]
+    shape = metadata["shape"]
+    if timed.get("source") == "opera":
+        channel_names, pixel_size = _opera_calibration(timed, shape[1], field)
+    else:
+        channel_names = [f"{wavelength} nm" for wavelength in timed["channels_nm"]]
+        pixel_size = PIXEL_SIZE_MICROMETERS
+
     chunks, shard_shape = _sharding_shape(metadata)
-    channels = []
     colors = ("0000FF", "00FF00", "FF0000")
-    if isinstance(wavelengths, list):
-        channels = [
-            ChannelSummary(
-                name=f"{wavelength} nm",
-                color=colors[index % len(colors)],
-                window=WindowSummary(min=0, max=65535, start=100, end=65535),
-            )
-            for index, wavelength in enumerate(wavelengths)
-        ]
+    channels = [
+        ChannelSummary(
+            name=name,
+            color=colors[index % len(colors)],
+            window=WindowSummary(min=0, max=65535, start=100, end=65535),
+        )
+        for index, name in enumerate(channel_names)
+    ]
     transformations = [
         {
             "type": "scale",
-            "scale": [1.0, 1.0, PIXEL_SIZE_MICROMETERS, PIXEL_SIZE_MICROMETERS],
+            "scale": [1.0, 1.0, pixel_size, pixel_size],
         }
     ]
     axis_types = {
         "t": ("time", "hour"),
         "c": ("channel", None),
-        "z": ("space", "micrometer"),
         "y": ("space", "micrometer"),
         "x": ("space", "micrometer"),
     }
     image_axes = []
-    if isinstance(axes, list):
-        for axis in axes:
-            name = str(axis)
-            axis_type, unit = axis_types.get(name, (None, None))
-            image_axes.append(AxisSummary(name=name, type=axis_type, unit=unit))
+    for axis in timed["axes"]:
+        axis_type, unit = axis_types[axis]
+        image_axes.append(AxisSummary(name=axis, type=axis_type, unit=unit))
     return ImageSummary(
         name=field.stem,
         path=field.name,
@@ -559,7 +581,7 @@ def _bare_image_summary(store: Path, field: Path) -> ImageSummary:
         levels=[
             ResolutionLevel(
                 path="s0",
-                shape=[int(value) for value in metadata.get("shape", [])],
+                shape=shape,
                 chunks=[int(value) for value in chunks],
                 shard_shape=[int(value) for value in shard_shape] if shard_shape else None,
                 dtype=str(metadata.get("data_type")),
@@ -690,6 +712,7 @@ def _collection_plate_summary(store: Path) -> PlateSummary:
         wells.append(WellSummary(row=row, column=str(int(column)), path=f"{row}{column}"))
     rows = list(dict.fromkeys(well.row for well in wells))
     columns = sorted({well.column for well in wells}, key=lambda value: int(value))
+    first_field = fields[0][3]
     return PlateSummary(
         name=store.name,
         path="",
@@ -697,7 +720,7 @@ def _collection_plate_summary(store: Path) -> PlateSummary:
         columns=columns,
         acquisitions=[],
         wells=wells,
-        first_image=_bare_image_summary(store, fields[0][3]),
+        first_image=_bare_image_summary(first_field, _timed_field_metadata(first_field)),
         ome_zarr_version="0.5",
         zarr_format=3,
     )
@@ -728,7 +751,7 @@ def collection_resource(store: Path, relative: str) -> VirtualResource | None:
     field = store / parts[0]
     metadata = _timed_field_metadata(field)
     if len(parts) == 2 and parts[1] == "zarr.json":
-        image = _bare_image_summary(store, field)
+        image = _bare_image_summary(field, metadata)
         metadata = {
             "attributes": {
                 "ome": {

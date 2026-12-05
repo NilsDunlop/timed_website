@@ -19,13 +19,19 @@ import numpy as np
 import pytest
 import zarr
 from fastapi.testclient import TestClient
-from served_stores import write_berzelius_plate, write_json, write_native_plate
+from served_stores import (
+    write_berzelius_plate,
+    write_json,
+    write_native_plate,
+    write_sharded_timed_field,
+)
 from timed_dataserver import __version__
 from timed_dataserver import cli as cli_module
 from timed_dataserver.app import ServerSettings, create_app
 from timed_dataserver.cli import main, serve
 from timed_dataserver.omezarr import OmeZarrError, _channels, _timed_field_metadata
-from zarr.storage import FsspecStore
+from zarr.core.buffer import default_buffer_prototype
+from zarr.storage import FsspecStore, MemoryStore
 
 from scripts.make_test_data import generate_test_data
 
@@ -34,6 +40,15 @@ if TYPE_CHECKING:
 
 TOKEN = "test-only-bearer-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
+OPERA_CHANNEL_NAMES = [
+    "Alexa 488",
+    "ChromaLIVE 488/650-760",
+    "Alexa 568",
+    "ChromaLIVE 640-650-760",
+    "Brightfield",
+]
+OPERA_CHANNEL_CODES = [488522, 488706, 561599, 640706, 740000]
+OPERA_PIXEL_SIZE = 0.5933762649494021
 
 
 @pytest.fixture(scope="module")
@@ -551,6 +566,167 @@ def test_collection_plate_well_summary_and_ome_facade(
 
         missing = client.get(f"/zarr/{dataset_id}/A01_s1.zarr/s0/c/9/9/9/9", headers=AUTH)
         assert missing.status_code == 404
+
+
+def _write_opera_field(
+    field: Path,
+    *,
+    site: int,
+    harmony_ids: list[int],
+    pixel_size: float = OPERA_PIXEL_SIZE,
+) -> np.ndarray:
+    shape = (2, 5, 16, 16)
+    data = np.arange(1, np.prod(shape) + 1, dtype=np.uint16).reshape(shape)
+    data += (site - 1) * 4096
+    write_sharded_timed_field(
+        field,
+        data,
+        chunks=(1, 1, 8, 8),
+        timed={
+            "well": "C04",
+            "site": site,
+            "axes": ["t", "c", "y", "x"],
+            "channels_nm": OPERA_CHANNEL_CODES,
+            "t_indices": [0, 1],
+            "channel_names": OPERA_CHANNEL_NAMES,
+            "excitation_nm": [488, 488, 561, 640, 740],
+            "emission_nm": [522, 706, 599, 706, 0],
+            "harmony_channel_ids": harmony_ids,
+            "px_size_um": pixel_size,
+            "source": "opera",
+        },
+    )
+    return data
+
+
+@pytest.mark.parametrize(
+    ("plate_name", "harmony_ids"),
+    [
+        ("KURA_OVCAR_48h_JUMP_CPDs.zarr", [4, 2, 3, 5, 1]),
+        ("KURA_U2OS_48h_JUMP_CPDs.zarr", [3, 5, 2, 4, 1]),
+    ],
+    ids=["ovcar", "u2os"],
+)
+def test_opera_collection_labels_scale_and_stored_pixels(
+    tmp_path: Path, write_audit: WriteAudit, plate_name: str, harmony_ids: list[int]
+) -> None:
+    plate = tmp_path / plate_name
+    first = plate / "C04_s1.zarr"
+    second = plate / "C04_s2.zarr"
+    second_pixel_size = 0.625
+    _write_opera_field(first, site=1, harmony_ids=harmony_ids)
+    expected = _write_opera_field(
+        second, site=2, harmony_ids=harmony_ids, pixel_size=second_pixel_size
+    )
+    write_audit.watch(plate)
+    settings = ServerSettings(
+        data_roots=(tmp_path,), state_dir=tmp_path / "state", environment="local"
+    )
+    with TestClient(create_app(settings, TOKEN)) as client:
+        dataset_id = _link(client, plate)["id"]
+        summary = client.get(f"/api/datasets/{dataset_id}/summary", headers=AUTH)
+        assert summary.status_code == 200, summary.text
+        image = summary.json()["first_image"]
+        assert image["path"] == first.name
+        assert {
+            "labels": [channel["name"] for channel in image["channels"]],
+            "scale": image["levels"][0]["coordinate_transformations"][0]["scale"],
+        } == {
+            "labels": OPERA_CHANNEL_NAMES,
+            "scale": [1.0, 1.0, OPERA_PIXEL_SIZE, OPERA_PIXEL_SIZE],
+        }
+
+        for field, pixel_size in ((first, OPERA_PIXEL_SIZE), (second, second_pixel_size)):
+            group = client.get(f"/zarr/{dataset_id}/{field.name}/zarr.json", headers=AUTH)
+            assert group.status_code == 200, group.text
+            ome = group.json()["attributes"]["ome"]
+            labels = [channel["label"] for channel in ome["omero"]["channels"]]
+            assert labels == OPERA_CHANNEL_NAMES
+            assert ome["multiscales"][0]["datasets"] == [
+                {
+                    "path": "s0",
+                    "coordinateTransformations": [
+                        {"type": "scale", "scale": [1.0, 1.0, pixel_size, pixel_size]}
+                    ],
+                }
+            ]
+
+        prefix = f"/zarr/{dataset_id}/{second.name}/s0"
+        array = client.get(f"{prefix}/zarr.json", headers=AUTH)
+        assert array.status_code == 200, array.text
+        timed = array.json()["attributes"]["timed"]
+        assert timed["channels_nm"] == OPERA_CHANNEL_CODES
+        assert timed["harmony_channel_ids"] == harmony_ids
+        shard_key = "c/0/0/0/0"
+        shard = client.get(f"{prefix}/{shard_key}", headers={**AUTH, "Range": "bytes=0-"})
+        assert shard.status_code == 206, shard.text
+        assert shard.content == (second / shard_key).read_bytes()
+
+    buffer = default_buffer_prototype().buffer
+    served = zarr.open_array(
+        store=MemoryStore(
+            {
+                "zarr.json": buffer.from_bytes(array.content),
+                shard_key: buffer.from_bytes(shard.content),
+            }
+        ),
+        mode="r",
+    )
+    assert served.dtype == np.dtype("uint16")
+    crop = (1, slice(None), slice(3, 6), slice(4, 9))
+    np.testing.assert_array_equal(served[crop], expected[crop])
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("channel_names", None, id="missing-names"),
+        pytest.param("channel_names", "Alexa 488", id="names-as-string"),
+        pytest.param("channel_names", OPERA_CHANNEL_NAMES[:-1], id="wrong-name-count"),
+        pytest.param("channel_names", [*OPERA_CHANNEL_NAMES[:-1], 740], id="numeric-name"),
+        pytest.param("channel_names", [*OPERA_CHANNEL_NAMES[:-1], " "], id="blank-name"),
+        pytest.param(
+            "channel_names", [*OPERA_CHANNEL_NAMES[:-1], " Alexa 488 "], id="duplicate-name"
+        ),
+        pytest.param("px_size_um", None, id="missing-pixel-size"),
+        pytest.param("px_size_um", 0, id="zero-pixel-size"),
+        pytest.param("px_size_um", -0.5, id="negative-pixel-size"),
+        pytest.param("px_size_um", True, id="boolean-pixel-size"),
+        pytest.param("px_size_um", "0.5", id="string-pixel-size"),
+        pytest.param("px_size_um", float("nan"), id="nan-pixel-size"),
+        pytest.param("px_size_um", float("inf"), id="infinite-pixel-size"),
+    ],
+)
+def test_opera_collection_reports_invalid_display_metadata(
+    tmp_path: Path, key: str, value: object
+) -> None:
+    plate = tmp_path / "opera.zarr"
+    field = plate / "C04_s1.zarr"
+    _write_opera_field(field, site=1, harmony_ids=[4, 2, 3, 5, 1])
+    settings = ServerSettings(
+        data_roots=(tmp_path,), state_dir=tmp_path / "state", environment="local"
+    )
+    with TestClient(create_app(settings, TOKEN)) as client:
+        dataset_id = _link(client, plate)["id"]
+        path = field / "zarr.json"
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        timed = metadata["attributes"]["timed"]
+        if value is None:
+            del timed[key]
+        else:
+            timed[key] = value
+        write_json(path, metadata)
+
+        for url in (
+            f"/api/datasets/{dataset_id}/summary",
+            f"/zarr/{dataset_id}/{field.name}/zarr.json",
+        ):
+            response = client.get(url, headers=AUTH)
+            assert response.status_code == 422, response.text
+            detail = response.json()["detail"]
+            assert "Opera field" in detail
+            assert key in detail
+            assert field.name in detail
 
 
 def test_timed_facade_declares_the_legacy_window_end(
