@@ -642,7 +642,6 @@ function ariaSort(order: NumericOrder) {
 export default function IntensityMeasurementsPanel({ sources, table, displayedTime, timeCount }: Props) {
   const scrollRegion = useRef<HTMLDivElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
-  const pinButton = useRef<HTMLButtonElement>(null);
   const viewSelector = useRef<HTMLSelectElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchId = useId();
@@ -651,7 +650,6 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
   const [draft, setDraft] = useState("");
   const { rows, showFeatures, family, families, filter, filterKey, totalFeatures, activeSource, current, selected, numeric, hasDmso } = table;
   const familyLabel = measurementViewLabel(family);
-  const showFamilies = families.length > 2 || family !== "Intensity" || table.pins.length > 0;
 
   useLayoutEffect(() => {
     if (scrollRegion.current) scrollRegion.current.scrollTop = 0;
@@ -747,18 +745,16 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
             closeSearch();
           }}>
             <div className="intensity-table-context">
-              <h4 className={showFamilies ? "visually-hidden" : undefined}>{familyLabel}</h4>
-              {showFamilies && (
-                <label className="intensity-family">
-                  <span className="visually-hidden">Measurement family</span>
-                  <select ref={viewSelector} value={family} onChange={(event) => {
-                    table.selectFamily(event.target.value as MeasurementView);
-                    setSearchOpen(false);
-                  }}>
-                    {families.map((name) => <option value={name} key={name}>{measurementViewLabel(name)}</option>)}
-                  </select>
-                </label>
-              )}
+              <h4 className="visually-hidden">{familyLabel}</h4>
+              <label className="intensity-family">
+                <span className="visually-hidden">Measurement family</span>
+                <select ref={viewSelector} value={family} onChange={(event) => {
+                  table.selectFamily(event.target.value as MeasurementView);
+                  setSearchOpen(false);
+                }}>
+                  {families.map((name) => <option value={name} key={name}>{measurementViewLabel(name)}</option>)}
+                </select>
+              </label>
               <div className="intensity-feature-count">
                 <p data-testid="measurement-context" aria-live="polite">
                   {numericLoading ? "Computing numeric results…" : numericError ? numericErrorText
@@ -815,9 +811,11 @@ export default function IntensityMeasurementsPanel({ sources, table, displayedTi
                 {!searchOpen && <span className="intensity-search-icon" aria-hidden="true" />}
                 {searchOpen ? "Apply filter" : "Find feature"}
               </button>
-              {!searchOpen && (
-                <MeasurementPins buttonRef={pinButton} catalogue={table.catalogueFeatures}
-                  pins={table.pins} applyPins={table.applyPins} />
+              {family === "Pinned" && !searchOpen && (
+                <MeasurementPins catalogue={table.catalogueFeatures} pins={table.pins} applyPins={(next) => {
+                  table.applyPins(next);
+                  if (!next.length) viewSelector.current?.focus({ preventScroll: true });
+                }} />
               )}
             </div>
           </form>

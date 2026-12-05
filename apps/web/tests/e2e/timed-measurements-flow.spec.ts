@@ -2871,11 +2871,13 @@ test("TIMED lists seven individual families and all 916 declared measurements", 
   for (const [label, count] of families) {
     await chooser.selectOption({ label });
     await expect(panel.getByRole("table", { name: label, exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Manage pins" })).toHaveCount(0);
     await expect(context).toHaveText(`${count} features`);
   }
   await chooser.selectOption({ label: "All measurements" });
   const all = panel.getByRole("table", { name: "All measurements", exact: true });
   await expect(all).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Manage pins" })).toHaveCount(0);
   await expect(context).toHaveText("916 features");
   const ids = await all.locator("tbody tr[data-feature-id]").evaluateAll(
     (rows) => rows.map((row) => row.getAttribute("data-feature-id")),
@@ -2917,6 +2919,21 @@ test("TIMED opens an Organization-only source in All measurements", async ({ pag
   await applyFeatureSearch(panel, "Golgi signal near the nucleus");
   await expect(panel.getByTestId("measurement-context")).toHaveText("1 of 4 features");
   await expect(descriptionButton(panel, PERINUCLEAR_COLUMN)).toContainText("Golgi signal near the nucleus");
+  await disconnect(page);
+});
+
+test("TIMED can manage the first pin in an Intensity-only catalogue", async ({ page }) => {
+  await mockDeclaredCatalogue(page, "Intensity");
+  const panel = await openTimedMeasurements(page);
+  const chooser = panel.getByRole("combobox", { name: "Measurement family" });
+  await expect(chooser.getByRole("option")).toHaveText(["Intensity", "Pinned"]);
+  await chooser.selectOption("Pinned");
+  await expect(panel.getByText("No features pinned", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Manage pins" }).press("Enter");
+  const editor = panel.getByRole("dialog", { name: "Manage pins" });
+  await editor.getByRole("combobox", { name: "Names or export IDs" }).fill(ACTIN_COLUMN);
+  await editor.getByRole("button", { name: "Apply pins" }).press("Enter");
+  await expect(measurementRow(panel, ACTIN_COLUMN)).toBeVisible();
   await disconnect(page);
 });
 
@@ -3032,6 +3049,7 @@ test("TIMED keeps ordered cross-family pins through ambiguity, pane changes and 
   const editor = panel.getByRole("dialog", { name: "Manage pins", exact: true });
   const input = editor.getByRole("combobox", { name: "Names or export IDs", exact: true });
   const apply = editor.getByRole("button", { name: "Apply pins", exact: true });
+  await family.selectOption("Pinned");
   await pin.click();
   await input.fill("Golgi signal near the nucleus");
   const organization = editor.getByRole("option", { name: new RegExp(PERINUCLEAR_COLUMN) });
@@ -3107,6 +3125,8 @@ test("TIMED keeps ordered cross-family pins through ambiguity, pane changes and 
   await editor.getByRole("button", { name: "Clear pins", exact: true }).click();
   await apply.click();
   await expect(panel.getByRole("table", { name: "Intensity", exact: true })).toBeVisible();
+  await expect(pin).toHaveCount(0);
+  await expect(family).toBeFocused();
   await disconnect(page);
 });
 

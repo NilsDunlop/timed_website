@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { measurementSignalLabel, measurementViewLabel } from "./measurementPresentation";
 import {
@@ -66,12 +66,12 @@ function FeatureLabel({ feature }: { feature: IntensityFeature }) {
   );
 }
 
-export default function MeasurementPins({ buttonRef, catalogue, pins, applyPins }: {
-  buttonRef: RefObject<HTMLButtonElement | null>;
+export default function MeasurementPins({ catalogue, pins, applyPins }: {
   catalogue: readonly IntensityFeature[];
   pins: readonly IntensityFeature[];
   applyPins: (pins: readonly IntensityFeature[]) => void;
 }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const suggestions = useRef<HTMLUListElement>(null);
@@ -178,8 +178,8 @@ export default function MeasurementPins({ buttonRef, catalogue, pins, applyPins 
       input.current?.focus();
       return;
     }
-    applyPins(next.flatMap(({ feature }) => feature ? [feature] : []));
     dialog.current?.close();
+    applyPins(next.flatMap(({ feature }) => feature ? [feature] : []));
   }
 
   return (
