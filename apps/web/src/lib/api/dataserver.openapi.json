@@ -2783,6 +2783,17 @@
       "WellMetadataSummary": {
         "additionalProperties": false,
         "properties": {
+          "cell_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cell Line"
+          },
           "compound": {
             "anyOf": [
               {
@@ -2819,10 +2830,29 @@
             ],
             "title": "Dose Um"
           },
+          "has_images": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the linked plate has image fields for this annotated well.",
+            "title": "Has Images"
+          },
           "is_control": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": false,
-            "title": "Is Control",
-            "type": "boolean"
+            "title": "Is Control"
           },
           "mechanism_of_action": {
             "anyOf": [
@@ -2856,6 +2886,17 @@
               }
             ],
             "title": "Pathway"
+          },
+          "seeding_density_cells_per_well": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeding Density Cells Per Well"
           },
           "target": {
             "anyOf": [

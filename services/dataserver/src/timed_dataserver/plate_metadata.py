@@ -4,21 +4,52 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
+import pyarrow.dataset as ds
+
+from .file_memo import FileMemo
 from .models import (
     AcquisitionChannelSummary,
+    MetadataDetailSummary,
     PlateAcquisitionSummary,
     PlateExperimentSummary,
     PlateMetadataResponse,
     WellMetadataSummary,
 )
-from .paths import error_reason
+from .paths import PathForbiddenError, PathNotFoundError, RootGuard, error_reason
 
 DATASET_NAME = re.compile(
     r"^(?P<barcode>[A-Za-z]+\d+)_(?P<plate>P(?P<series>\d+)\.(?P<replicate>\d+))$"
+)
+OPERA_PLATES = frozenset({"KURA_OVCAR_48h_JUMP_CPDs", "KURA_U2OS_48h_JUMP_CPDs"})
+_OPERA_PARQUET = "timed_moac_plate_metadata.parquet"
+_OPERA_COLUMNS = (
+    "well",
+    "well_type",
+    "cmpdname",
+    "dose_uM",
+    "target_compound_concentration_uM",
+    "is_control",
+    "moa",
+    "target",
+    "pathway",
+    "mechanism_of_action",
+    "plate_id",
+    "plate_series",
+    "plate_replicate",
+    "plate_barcode",
+    "project",
+    "experiment_date",
+    "cell_line",
+    "cell_modification",
+    "passage",
+    "seeding_density_cells_per_well",
+    "dye_program",
 )
 
 
@@ -140,14 +171,116 @@ def _well_metadata(row: dict[str, str]) -> WellMetadataSummary:
     )
 
 
+def _opera_well(row: dict[str, Any], well: str) -> WellMetadataSummary:
+    dose = _float(row.get("dose_uM"))
+    source_dose = _float(row.get("target_compound_concentration_uM"))
+    if any(value is not None and not math.isfinite(value) for value in (dose, source_dose)):
+        raise PlateMetadataError(f"Well {well!r} has a non-finite concentration")
+    is_control = row.get("is_control")
+    if is_control is not None and not isinstance(is_control, bool):
+        raise PlateMetadataError(f"Well {well!r} has an invalid is_control value")
+    details = None
+    if source_dose is not None and source_dose != dose:
+        details = [MetadataDetailSummary(label="Source concentration (µM)", value=str(source_dose))]
+    return WellMetadataSummary(
+        well=well,
+        well_type=_text(row.get("well_type")),
+        compound=_text(row.get("cmpdname")),
+        dose_um=dose,
+        is_control=is_control,
+        moa=_text(row.get("moa")),
+        target=_text(row.get("target")),
+        pathway=_text(row.get("pathway")),
+        mechanism_of_action=_text(row.get("mechanism_of_action")),
+        cell_line=_text(row.get("cell_line")),
+        seeding_density_cells_per_well=_int(row.get("seeding_density_cells_per_well")),
+        details=details,
+    )
+
+
+def _common_value(rows: list[dict[str, Any]], column: str) -> Any:
+    value = rows[0].get(column)
+    return value if all(row.get(column) == value for row in rows) else None
+
+
+def _opera_annotations(path: Path, stem: str) -> PlateMetadataResponse:
+    context = f"{_OPERA_PARQUET} for plate {stem!r}"
+    try:
+        parquet = ds.dataset(path, format="parquet")
+        columns = set(parquet.schema.names)
+        missing = {"plate", "well"} - columns
+        if missing:
+            missing_columns = ", ".join(sorted(missing))
+            raise PlateMetadataError(f"Well metadata {context} is missing {missing_columns}")
+        rows = parquet.to_table(
+            columns=[column for column in _OPERA_COLUMNS if column in columns],
+            filter=ds.field("plate") == stem,
+        ).to_pylist()
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, pa.ArrowException) as exc:
+        raise PlateMetadataError(
+            f"Could not read well metadata {context}: {error_reason(exc, path)}"
+        ) from exc
+    if not rows:
+        return PlateMetadataResponse(available=False)
+
+    wells = {}
+    for row in rows:
+        well = row["well"]
+        if not isinstance(well, str) or not well.strip():
+            raise PlateMetadataError(f"Well metadata {context} contains an empty or invalid well")
+        if well in wells:
+            raise PlateMetadataError(f"Well metadata {context} contains duplicate well {well!r}")
+        wells[well] = _opera_well(row, well)
+
+    return PlateMetadataResponse(
+        available=True,
+        plate=PlateExperimentSummary(
+            plate_id=_text(_common_value(rows, "plate_id")) or stem,
+            plate_series=_text(_common_value(rows, "plate_series")),
+            plate_replicate=_int(_common_value(rows, "plate_replicate")),
+            plate_barcode=_text(_common_value(rows, "plate_barcode")),
+            project=_text(_common_value(rows, "project")),
+            experiment_date=_text(_common_value(rows, "experiment_date")),
+            cell_line=_text(_common_value(rows, "cell_line")),
+            cell_modification=_text(_common_value(rows, "cell_modification")),
+            passage=_text(_common_value(rows, "passage")),
+            seeding_density_cells_per_well=_int(
+                _common_value(rows, "seeding_density_cells_per_well")
+            ),
+            dye_program=_text(_common_value(rows, "dye_program")),
+        ),
+        wells=list(wells.values()),
+    )
+
+
 class PlateMetadataCatalog:
-    """Resolve a linked plate name to its bounded CSV and acquisition JSON."""
+    """Resolve linked plate annotations within the configured metadata root."""
 
     def __init__(self, root: Path) -> None:
         self.root = root.expanduser().resolve()
         if not self.root.is_dir():
             raise PlateMetadataError(f"Metadata root does not exist: {self.root}")
         self._cache: dict[str, PlateMetadataResponse] = {}
+        self._opera_cache = FileMemo[PlateMetadataResponse](max_entries=len(OPERA_PLATES))
+        self._guard = RootGuard((self.root,))
+
+    def for_opera_plate(self, stem: str) -> PlateMetadataResponse:
+        """Read the selected plate's annotation rows from the shared Parquet."""
+        try:
+            path = self._guard.resolve(_OPERA_PARQUET, must_exist=False)
+            if path.is_file():
+                return self._opera_cache.get(stem, path, lambda: _opera_annotations(path, stem))
+        except PathForbiddenError as exc:
+            raise PlateMetadataError(f"Well metadata {_OPERA_PARQUET} escapes its root") from exc
+        except (FileNotFoundError, PathNotFoundError):
+            pass
+        except OSError as exc:
+            raise PlateMetadataError(
+                f"Could not access well metadata {_OPERA_PARQUET}: {error_reason(exc)}"
+            ) from exc
+        return PlateMetadataResponse(available=False)
 
     def _label(self, path: Path) -> str:
         """A metadata file as errors name it: relative to the metadata root."""

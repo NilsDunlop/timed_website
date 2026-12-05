@@ -333,6 +333,11 @@ def _collection_fields(path: Path) -> list[CollectionField]:
     return list(_COLLECTION_FIELDS.get(path, path, lambda: tuple(_scan_collection(path))))
 
 
+def collection_well_paths(store: Path) -> set[str]:
+    """Wells with fields in the plate inventory used by the image summary."""
+    return {f"{row}{column}" for row, column, _site, _field in _collection_fields(store)}
+
+
 def _scan_collection(path: Path) -> list[CollectionField]:
     fields: list[CollectionField] = []
     try:

@@ -968,7 +968,7 @@ export default function DataBrowser() {
           (!compoundFilter || wellMetadata.compound === compoundFilter) &&
           (!moaFilter || wellMetadata.moa === moaFilter) &&
           (wellKind !== "control" || wellMetadata.is_control) &&
-          (wellKind !== "treatment" || !wellMetadata.is_control),
+          (wellKind !== "treatment" || wellMetadata.is_control === false),
       );
       const matchesWellHighlight =
         wellHighlightMode === "gene"
@@ -1004,7 +1004,7 @@ export default function DataBrowser() {
         column: well.column,
         color,
         selected: selectedIndex >= 0,
-        control: wellMetadata?.is_control,
+        control: wellMetadata?.is_control ?? undefined,
         highlighted: (filtersActive || wellHighlightsActive) && matches,
         dimmed: (filtersActive || wellHighlightsActive) && !matches,
         disabled:

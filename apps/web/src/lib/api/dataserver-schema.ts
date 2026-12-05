@@ -1361,6 +1361,8 @@ export interface components {
         WellMeasurementStatus: "measured" | "no_contributors" | "unavailable" | "ambiguous";
         /** WellMetadataSummary */
         WellMetadataSummary: {
+            /** Cell Line */
+            cell_line?: string | null;
             /** Compound */
             compound?: string | null;
             /** Details */
@@ -1368,16 +1370,23 @@ export interface components {
             /** Dose Um */
             dose_um?: number | null;
             /**
+             * Has Images
+             * @description Whether the linked plate has image fields for this annotated well.
+             */
+            has_images?: boolean | null;
+            /**
              * Is Control
              * @default false
              */
-            is_control: boolean;
+            is_control: boolean | null;
             /** Mechanism Of Action */
             mechanism_of_action?: string | null;
             /** Moa */
             moa?: string | null;
             /** Pathway */
             pathway?: string | null;
+            /** Seeding Density Cells Per Well */
+            seeding_density_cells_per_well?: number | null;
             /** Target */
             target?: string | null;
             /** Well */

@@ -413,9 +413,25 @@ class PlateMetadataLabels(ApiModel):
 class WellMetadataSummary(ApiModel):
     well: str
     well_type: str | None = None
+    cell_line: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+    seeding_density_cells_per_well: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+    has_images: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Whether the linked plate has image fields for this annotated well.",
+    )
     compound: str | None = None
     dose_um: float | None = None
-    is_control: bool = False
+    is_control: bool | None = False
     moa: str | None = None
     target: str | None = None
     pathway: str | None = None

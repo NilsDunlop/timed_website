@@ -19,7 +19,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
+
 from .. import __version__
+from ..errors import unprocessable
 from ..mask_catalogue import MaskModel
 from ..mask_reader import (
     DecodedMask,
@@ -28,12 +31,15 @@ from ..mask_reader import (
     MaskReader,
     MaskRequestError,
 )
+from ..models import PlateMetadataResponse
 from ..omezarr import (
     OmeZarrError,
     VirtualResource,
     collection_resource,
+    collection_well_paths,
     timed_field_geometry,
 )
+from ..plate_metadata import OPERA_PLATES, PlateMetadataError
 from ..timed_mask_config import MaskLayout
 from ..timed_mask_layout import TimedMaskFolder, plate_folders
 from ..timed_masks import TimedMaskArray, confined, has_array, read_plane
@@ -277,6 +283,25 @@ class TimedMaskSource:
 
 class TimedCollectionReader(NativeStoreReader):
     """A TIMED plate folder; each field appears as a virtual OME-Zarr group."""
+
+    async def metadata(self) -> PlateMetadataResponse:
+        stem = self.dataset.path.name.removesuffix(".zarr")
+        catalog = self.ctx.metadata_catalog
+        if catalog is None or stem not in OPERA_PLATES:
+            return await super().metadata()
+        try:
+            metadata = await anyio.to_thread.run_sync(catalog.for_opera_plate, stem)
+        except PlateMetadataError as exc:
+            raise unprocessable(exc) from exc
+        if not metadata.wells:
+            return metadata
+
+        imaged_wells = collection_well_paths(self.dataset.path)
+        wells = [
+            well.model_copy(update={"has_images": well.well in imaged_wells})
+            for well in metadata.wells
+        ]
+        return metadata.model_copy(update={"wells": wells})
 
     def _virtual_resource(self, resource_path: str) -> VirtualResource | None:
         return collection_resource(self.dataset.path, resource_path)
