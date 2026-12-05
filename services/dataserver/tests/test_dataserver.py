@@ -378,8 +378,8 @@ def test_collection_plate_well_summary_and_ome_facade(
         )
         assert well.status_code == 200
         assert well.json()["fields"] == [
-            {"path": "A01_s1.zarr", "acquisition": None},
-            {"path": "A01_s2.zarr", "acquisition": None},
+            {"path": "A01_s1.zarr", "acquisition": None, "site_number": 1},
+            {"path": "A01_s2.zarr", "acquisition": None, "site_number": 2},
         ]
 
         group_metadata = client.get(f"/zarr/{dataset_id}/A01_s1.zarr/zarr.json", headers=AUTH)
@@ -812,6 +812,7 @@ async def test_berzelius_plate_group_whole_plane_chunks_metadata_and_repair(
             {
                 "path": "C03_s1.zarr",
                 "acquisition": None,
+                "site_number": 1,
                 "site_position_fix": {
                     "grid_x": 1,
                     "repaired_timepoints": [0],

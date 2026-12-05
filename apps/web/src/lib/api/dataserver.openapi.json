@@ -589,6 +589,19 @@
             "title": "Path",
             "type": "string"
           },
+          "site_number": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored site number, when known.",
+            "title": "Site Number"
+          },
           "site_position_fix": {
             "anyOf": [
               {
@@ -598,6 +611,30 @@
                 "type": "null"
               }
             ]
+          },
+          "x_um": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Well-relative X in micrometres, increasing rightward.",
+            "title": "X Um"
+          },
+          "y_um": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Well-relative Y in micrometres, increasing upward.",
+            "title": "Y Um"
           }
         },
         "required": [

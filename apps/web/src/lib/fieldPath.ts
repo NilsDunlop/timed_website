@@ -49,6 +49,11 @@ export function siteIdFromPath(path: string): string | undefined {
   return /^[A-Za-z]+\/\d+\/([^/]+)(?:\/|$)/.exec(path)?.[1];
 }
 
+/** Use the stored site when the reader supplies one, including site zero. */
+export function fieldSiteId(field: { path: string; site_number?: number | null }): string | undefined {
+  return field.site_number == null ? siteIdFromPath(field.path) : String(field.site_number);
+}
+
 /** Positive collection site in any letter case, as QC site options read it. */
 export function positiveSiteFromPath(path: string): number | null {
   const match = /_s(\d+)\.zarr$/i.exec(path);

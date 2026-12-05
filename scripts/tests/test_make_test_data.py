@@ -161,6 +161,7 @@ def test_generator_mirrors_inventory_and_writes_native_ome_formats(tmp_path: Pat
     ]
     assert errors == []
     assert set(by_name) == {
+        make_test_data.SITE_FIXTURE_DIRECTORY,
         "test_plate.zarr",
         "test_plate_2.zarr",
         "test_plate_3.zarr",

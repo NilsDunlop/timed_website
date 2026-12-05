@@ -353,6 +353,25 @@ class SitePositionFixSummary(ApiModel):
 class FieldSummary(ApiModel):
     path: str
     acquisition: int | str | None = None
+    site_number: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Stored site number, when known.",
+    )
+    x_um: float | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Well-relative X in micrometres, increasing rightward.",
+    )
+    y_um: float | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Well-relative Y in micrometres, increasing upward.",
+    )
     site_position_fix: SitePositionFixSummary | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

@@ -414,6 +414,7 @@ export async function exerciseIdr0080Flow(page: Page) {
     "true",
   );
   await expect(comparisonTray.locator(".comparison-source-card")).toHaveCount(3);
+  await expect(page.getByLabel(`Site for ${thirdPlateName} C01`)).toHaveValue("C01_s2.zarr");
 
   await page.getByRole("button", { name: "Well A1" }).click();
   await expect(comparisonTray.locator(".comparison-source-card")).toHaveCount(4);

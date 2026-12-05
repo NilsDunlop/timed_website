@@ -35,6 +35,10 @@ from .paths import PathForbiddenError, error_reason
 FIELD_NAME = re.compile(r"^(?P<row>[A-Za-z]+)(?P<column>\d+)_s(?P<site>\d+)\.zarr$")
 METADATA_LIMIT = 8 * 1024 * 1024
 PIXEL_SIZE_MICROMETERS = 0.3
+_OPERA_STAGE_FRAME = (
+    "well_relative: field centre minus well centre, mm; "
+    "x toward higher column numbers, y toward higher row letters"
+)
 
 type CollectionField = tuple[str, str, int, Path]
 
@@ -615,6 +619,47 @@ def _native_well_fields(store: Path, well_path: str) -> WellFieldsResponse:
     return WellFieldsResponse(well_path=well_path, fields=fields)
 
 
+def _opera_site_positions(store: Path) -> dict[int, tuple[float, float]]:
+    """Resolve Opera's well-relative stage grid into upward-positive coordinates."""
+    try:
+        path = _metadata_child(store, "acquisition_config.json")
+        if not path.is_file():
+            return {}
+        config = _read_json(path)
+    except (OSError, OmeZarrError):
+        # The optional spatial map can be unavailable while every field remains usable.
+        return {}
+    frame = config.get("stage_xy_frame")
+    if (
+        config.get("source") != "opera"
+        or config.get("plate_name") != store.stem
+        or not isinstance(frame, str)
+        or not frame.startswith(_OPERA_STAGE_FRAME)
+    ):
+        return {}
+    grid = config.get("grid")
+    fields = grid.get("fields") if isinstance(grid, dict) else None
+    count = grid.get("num_fields") if isinstance(grid, dict) else None
+    if not isinstance(fields, list) or type(count) is not int or count != len(fields):
+        return {}
+
+    positions: dict[int, tuple[float, float]] = {}
+    coordinate_limit = float_info.max / 1000
+    for field in fields:
+        if not isinstance(field, dict):
+            return {}
+        site, x, y = field.get("site"), field.get("x_mm"), field.get("y_mm")
+        if type(site) is not int or site < 1 or site in positions:
+            return {}
+        if not all(
+            type(axis) in (int, float) and -coordinate_limit <= axis <= coordinate_limit
+            for axis in (x, y)
+        ):
+            return {}
+        positions[site] = (x * 1000.0, -y * 1000.0)
+    return positions if len(set(positions.values())) == len(positions) else {}
+
+
 def well_fields(store: Path, descriptor: StoreDescriptor, well_path: str) -> WellFieldsResponse:
     if descriptor.layout == "native":
         prefix = descriptor.metadata_prefix
@@ -625,16 +670,26 @@ def well_fields(store: Path, descriptor: StoreDescriptor, well_path: str) -> Wel
     if "/" in well_path or "\\" in well_path or ".." in PurePosixPath(well_path).parts:
         raise PathForbiddenError("Invalid TIMED well path")
     matches = []
-    for row, column, _site, field in _collection_fields(store):
+    opera_positions = None
+    for row, column, site, field in _collection_fields(store):
         token = f"{row}{column}"
-        if token.casefold() == well_path.casefold():
-            metadata = _timed_field_metadata(field)
-            matches.append(
-                FieldSummary(
-                    path=field.name,
-                    site_position_fix=_site_position_fix(metadata, field),
-                )
+        if token.casefold() != well_path.casefold():
+            continue
+        metadata = _timed_field_metadata(field)
+        x_um = y_um = None
+        if metadata["attributes"]["timed"].get("source") == "opera":
+            if opera_positions is None:
+                opera_positions = _opera_site_positions(store)
+            x_um, y_um = opera_positions.get(site, (None, None))
+        matches.append(
+            FieldSummary(
+                path=field.name,
+                site_number=site,
+                x_um=x_um,
+                y_um=y_um,
+                site_position_fix=_site_position_fix(metadata, field),
             )
+        )
     if not matches:
         raise OmeZarrError(f"Unknown well: {well_path}")
     return WellFieldsResponse(well_path=well_path, fields=matches)

@@ -22,6 +22,7 @@ import {
   writeCollectionPreference,
   type DataCollection,
 } from "../lib/collectionNavigation";
+import { fieldSiteId } from "../lib/fieldPath";
 import {
   channelLabelsMatch,
   imageAxisSize,
@@ -39,6 +40,7 @@ import PlateGrid, {
   plateGridKey,
   type PlateGridWell,
 } from "./PlateGrid";
+import SiteSelector from "./SiteSelector";
 
 type Dataset = components["schemas"]["DatasetRecord"];
 type Entry = components["schemas"]["FilesystemEntry"];
@@ -65,6 +67,18 @@ type FocusedGridWell = { datasetId: string; path: string };
 type WellHighlightMode = "gene" | "control";
 
 const MAX_COMPARISON_SOURCES = 4;
+type RememberedTrayWell = Pick<WellSelection, "datasetId" | "path" | "fieldPath">;
+
+function readTrayHistory(): RememberedTrayWell[] {
+  const entries: unknown = window.history.state?.timedComparisonTray;
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((entry: unknown): entry is RememberedTrayWell =>
+    entry != null && typeof entry === "object" &&
+    "datasetId" in entry && typeof entry.datasetId === "string" &&
+    "path" in entry && typeof entry.path === "string" &&
+    "fieldPath" in entry && typeof entry.fieldPath === "string",
+  ).slice(0, MAX_COMPARISON_SOURCES);
+}
 
 const metadataColors = [
   "#3b82a0",
@@ -78,6 +92,16 @@ const metadataColors = [
 function imageFromSummary(summary: Summary | null) {
   if (!summary) return null;
   return summary.kind === "image" ? summary : (summary.first_image ?? null);
+}
+
+async function loadDatasetSummary(datasetId: string): Promise<Summary> {
+  const result = await dataServerClient.GET("/api/datasets/{dataset_id}/summary", {
+    params: { path: { dataset_id: datasetId } },
+  });
+  if (!result.data) {
+    throw new Error(apiErrorMessage(result.error, "Could not load dataset summary"));
+  }
+  return result.data;
 }
 
 function pluralizeFilterLabel(label: string): string {
@@ -169,10 +193,21 @@ function ComparisonTray({
               <span className="comparison-index" aria-hidden="true">
                 {"ABCD"[index]}
               </span>
-              <span className="comparison-source-identity">
+              <div className="comparison-source-identity">
                 <strong>{well.datasetName}</strong>
-                <small>{well.path}</small>
-              </span>
+                <div className="comparison-source-facts">
+                  <small>{well.path}</small>
+                  <SiteSelector
+                    fields={well.fields}
+                    value={well.fieldPath}
+                    label={`Site for ${well.datasetName} ${well.path}`}
+                    pane={"ABCD"[index]}
+                    well={well.path}
+                    disabled={busy}
+                    onChange={(path) => onSelectField(well.datasetId, well.path, path)}
+                  />
+                </div>
+              </div>
               <button
                 type="button"
                 className="text-button"
@@ -185,26 +220,6 @@ function ComparisonTray({
                 Remove
               </button>
             </div>
-            <label>
-              <span>Site</span>
-              <select
-                aria-label={"Site for " + well.datasetName + " " + well.path}
-                value={well.fieldPath}
-                disabled={busy}
-                onChange={(event) =>
-                  onSelectField(well.datasetId, well.path, event.target.value)
-                }
-              >
-                {well.fields.map((field, fieldIndex) => (
-                  <option key={field.path} value={field.path}>
-                    Site {fieldIndex + 1}
-                    {field.acquisition != null
-                      ? " · acquisition " + String(field.acquisition)
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
         ))}
       </div>
@@ -416,22 +431,22 @@ export default function DataBrowser() {
                 dataset.id === datasetId &&
                 pathIsInCollection(dataset.path, canonicalCollectionPath ?? collection.path),
             ) ?? null;
-          window.history.replaceState(
-            window.history.state,
-            "",
-            dataSelectionHref(collection.id, reopened?.id ?? null),
-          );
+          replaceDataUrl(collection.id, reopened?.id ?? null);
           if (reopened) {
-            const rememberedWellPath =
+            const restorePlace =
               rememberedPlace?.datasetId === reopened.id
-                ? rememberedPlace.wellPath
+                ? rememberedPlace
                 : null;
             try {
-              const restoredWellPath = await selectDataset(
+              const history = readTrayHistory();
+              const restored = await selectDataset(
                 reopened,
-                rememberedWellPath,
                 collection,
+                restorePlace,
               );
+              if (history.length > 0) {
+                await restoreComparisonTray(history, linked, canonicalCollectionPath ?? collection.path, collection, restored);
+              }
               if (nextProfileId) {
                 writeCollectionPlace(
                   window.localStorage,
@@ -439,7 +454,8 @@ export default function DataBrowser() {
                   collection.id,
                   {
                     datasetId: reopened.id,
-                    wellPath: restoredWellPath,
+                    wellPath: restored?.path ?? null,
+                    fieldPath: restored?.fieldPath,
                   },
                 );
               }
@@ -484,6 +500,12 @@ export default function DataBrowser() {
     };
   }, [loadDatasets, loadListing]);
 
+  useEffect(() => {
+    if (!initialized || !activeCollectionId) return;
+    const entries = selectedWells.map(({ datasetId, path, fieldPath }) => ({ datasetId, path, fieldPath }));
+    window.history.replaceState({ ...window.history.state, timedComparisonTray: entries }, "");
+  }, [activeCollectionId, initialized, selectedWells]);
+
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -500,10 +522,12 @@ export default function DataBrowser() {
     collectionId: string | null,
     datasetId: string | null = null,
   ) {
+    const url = new URL(dataSelectionHref(collectionId, datasetId), window.location.href);
+    // Keep the served pathname so a Back navigation can reuse this entry's state.
     window.history.replaceState(
       window.history.state,
       "",
-      dataSelectionHref(collectionId, datasetId),
+      window.location.pathname + url.search,
     );
   }
 
@@ -518,13 +542,13 @@ export default function DataBrowser() {
     setWellKind("all");
   }
 
-  function rememberPlace(datasetId: string, wellPath: string | null) {
+  function rememberPlace(datasetId: string, well: WellSelection | null) {
     if (!profileId || !activeCollection) return;
     writeCollectionPlace(
       window.localStorage,
       profileId,
       activeCollection.id,
-      { datasetId, wellPath },
+      { datasetId, wellPath: well?.path ?? null, fieldPath: well?.fieldPath },
     );
   }
 
@@ -537,20 +561,13 @@ export default function DataBrowser() {
     );
   }
 
-  function currentDatasetWellPath(): string | null {
+  function currentDatasetWell(): WellSelection | null {
     if (!selected) return null;
-    if (
-      focusedGridWell?.datasetId === selected.id &&
-      selectedWells.some(
-        (well) =>
-          well.datasetId === selected.id && well.path === focusedGridWell.path,
-      )
-    ) {
-      return focusedGridWell.path;
-    }
-    return (
-      selectedWells.find((well) => well.datasetId === selected.id)?.path ?? null
-    );
+    const wells = selectedWells.filter((well) => well.datasetId === selected.id);
+    const focused = focusedGridWell?.datasetId === selected.id
+      ? wells.find((well) => well.path === focusedGridWell.path)
+      : null;
+    return focused ?? wells[0] ?? null;
   }
 
   async function browse(entry: Entry) {
@@ -578,15 +595,11 @@ export default function DataBrowser() {
 
   async function link(entry: Entry) {
     await run(async () => {
-      const restoreWellPath = collectionCarriesWellBetweenPlates(
+      const carrySource = collectionCarriesWellBetweenPlates(
         activeCollection?.id,
       )
-        ? currentDatasetWellPath()
+        ? currentDatasetWell()
         : null;
-      const carrySource =
-        selected && restoreWellPath
-          ? { datasetId: selected.id, path: restoreWellPath }
-          : null;
       const result = await dataServerClient.POST("/api/datasets", {
         headers: webClientHeaders,
         body: { path: entry.path },
@@ -595,15 +608,15 @@ export default function DataBrowser() {
         throw new Error(apiErrorMessage(result.error, "Could not link dataset"));
       }
       await loadDatasets();
-      const restoredWellPath = await selectDataset(
+      const restored = await selectDataset(
         result.data,
-        restoreWellPath,
         activeCollection,
+        null,
         carrySource,
       );
       if (activeCollection) {
         replaceDataUrl(activeCollection.id, result.data.id);
-        rememberPlace(result.data.id, restoredWellPath);
+        rememberPlace(result.data.id, restored);
       }
     });
   }
@@ -651,63 +664,54 @@ export default function DataBrowser() {
 
   async function chooseDataset(dataset: Dataset) {
     await run(async () => {
-      const restoreWellPath = collectionCarriesWellBetweenPlates(
+      const carrySource = collectionCarriesWellBetweenPlates(
         activeCollection?.id,
       )
-        ? currentDatasetWellPath()
+        ? currentDatasetWell()
         : null;
-      const carrySource =
-        selected && restoreWellPath
-          ? { datasetId: selected.id, path: restoreWellPath }
-          : null;
-      const restoredWellPath = await selectDataset(
+      const restored = await selectDataset(
         dataset,
-        restoreWellPath,
         activeCollection,
+        null,
         carrySource,
       );
       if (activeCollection) {
         replaceDataUrl(activeCollection.id, dataset.id);
-        rememberPlace(dataset.id, restoredWellPath);
+        rememberPlace(dataset.id, restored);
       }
     });
   }
 
   async function selectDataset(
     dataset: Dataset,
-    restoreWellPath: string | null = null,
     collection: DataCollection | null = activeCollection,
-    carrySource: FocusedGridWell | null = null,
-  ): Promise<string | null> {
-    const [summaryResult, metadataResult] = await Promise.all([
-      dataServerClient.GET("/api/datasets/{dataset_id}/summary", {
-        params: { path: { dataset_id: dataset.id } },
-      }),
+    restorePlace: { wellPath: string | null; fieldPath?: string } | null = null,
+    carrySource: WellSelection | null = null,
+  ): Promise<WellSelection | null> {
+    const [datasetSummary, metadataResult] = await Promise.all([
+      loadDatasetSummary(dataset.id),
       dataServerClient.GET("/api/datasets/{dataset_id}/metadata", {
         params: { path: { dataset_id: dataset.id } },
       }),
     ]);
-    if (!summaryResult.data) {
-      throw new Error(
-        apiErrorMessage(summaryResult.error, "Could not load dataset summary"),
-      );
-    }
     if (!metadataResult.data && metadataResult.response.status !== 404) {
       throw new Error(
         apiErrorMessage(metadataResult.error, "Could not load plate metadata"),
       );
     }
     setSelected(dataset);
-    setSummary(summaryResult.data);
+    setSummary(datasetSummary);
     setMetadata(metadataResult.data ?? null);
     setCompoundFilter("");
     setMoaFilter("");
     setWellKind("all");
 
+    const restoreWellPath = restorePlace?.wellPath ?? carrySource?.path;
     if (
       !restoreWellPath ||
-      summaryResult.data.kind !== "plate" ||
-      !summaryResult.data.wells.some((well) => well.path === restoreWellPath)
+      datasetSummary.kind !== "plate" ||
+      !datasetSummary.wells.some((well) => well.path === restoreWellPath) ||
+      findWellMetadata(metadataResult.data ?? null, restoreWellPath)?.has_images === false
     ) {
       setFocusedGridWell(null);
       setWellHighlightMode(null);
@@ -719,7 +723,7 @@ export default function DataBrowser() {
     );
     if (existing) {
       setFocusedGridWell({ datasetId: dataset.id, path: restoreWellPath });
-      return restoreWellPath;
+      return existing;
     }
     if (
       selectedWells.length >= MAX_COMPARISON_SOURCES &&
@@ -735,13 +739,16 @@ export default function DataBrowser() {
       return null;
     }
     try {
+      const carriedField = carrySource?.fields.find((field) => field.path === carrySource.fieldPath);
       const restored = await loadWellSelection(
         dataset,
-        summaryResult.data,
+        datasetSummary,
         restoreWellPath,
         collection,
+        restorePlace?.fieldPath,
+        carriedField ? fieldSiteId(carriedField) : undefined,
       );
-      const nextSelections = carrySelectionAcrossDatasets(
+      const nextSelections = restored && carrySelectionAcrossDatasets(
         selectedWells,
         restored,
         carrySource,
@@ -754,7 +761,7 @@ export default function DataBrowser() {
       }
       setSelectedWells(nextSelections);
       setFocusedGridWell({ datasetId: dataset.id, path: restoreWellPath });
-      return restoreWellPath;
+      return restored;
     } catch {
       setFocusedGridWell(null);
       setWellHighlightMode(null);
@@ -762,12 +769,46 @@ export default function DataBrowser() {
     }
   }
 
+  async function restoreComparisonTray(
+    entries: RememberedTrayWell[],
+    linked: Dataset[],
+    rootPath: string,
+    collection: DataCollection,
+    restored: WellSelection | null,
+  ) {
+    const summaries = new Map<string, Promise<Summary>>();
+    const results = await Promise.allSettled(entries.map(async (entry) => {
+      if (restored?.datasetId === entry.datasetId && restored.path === entry.path) {
+        const field = restored.fields.find((candidate) => candidate.path === entry.fieldPath);
+        return field ? { ...restored, fieldPath: field.path } : restored;
+      }
+      const dataset = linked.find((candidate) => candidate.id === entry.datasetId);
+      if (!dataset || !pathIsInCollection(dataset.path, rootPath)) return null;
+      let summary = summaries.get(dataset.id);
+      if (!summary) {
+        summary = loadDatasetSummary(dataset.id);
+        summaries.set(dataset.id, summary);
+      }
+      const plate = await summary;
+      if (plate.kind !== "plate" || !plate.wells.some((well) => well.path === entry.path)) {
+        return null;
+      }
+      return loadWellSelection(dataset, plate, entry.path, collection, entry.fieldPath);
+    }));
+    const wells = results.flatMap((result) =>
+      result.status === "fulfilled" && result.value ? [result.value] : [],
+    );
+    if (wells.length) setSelectedWells(wells);
+  }
+
   async function loadWellSelection(
     dataset: Dataset,
     datasetSummary: Summary,
     wellPath: string,
     collection: DataCollection | null,
-  ): Promise<WellSelection> {
+    restoreFieldPath?: string,
+    carriedSite?: string,
+  ): Promise<WellSelection | null> {
     const selectedImage = imageFromSummary(datasetSummary);
     const channelLabels = selectedImage ? imageChannelLabels(selectedImage) : [];
     const timepointCount = selectedImage
@@ -785,13 +826,18 @@ export default function DataBrowser() {
       throw new Error(apiErrorMessage(result.error, "Could not load well fields"));
     }
     const fields = result.data.fields;
+    const field = fields.find((candidate) => candidate.path === restoreFieldPath)
+      ?? (carriedSite == null ? undefined : fields.find((candidate) => fieldSiteId(candidate) === carriedSite))
+      ?? fields.find((candidate) => candidate.x_um === 0 && candidate.y_um === 0)
+      ?? fields[0];
+    if (!field) return null;
     return {
       datasetId: dataset.id,
       datasetName: dataset.name,
       collectionId: collection?.id ?? null,
       path: wellPath,
       fields,
-      fieldPath: fields[0]?.path ?? "",
+      fieldPath: field.path,
       channelLabels,
       timepointCount,
     };
@@ -799,6 +845,7 @@ export default function DataBrowser() {
 
   async function toggleWell(wellPath: string) {
     if (!selected || !summary) return;
+    if (findWellMetadata(metadata, wellPath)?.has_images === false) return;
     if (
       selectedWells.some(
         (well) => well.datasetId === selected.id && well.path === wellPath,
@@ -819,7 +866,7 @@ export default function DataBrowser() {
           fallback ? { datasetId: fallback.datasetId, path: fallback.path } : null,
         );
         if (!fallback) setWellHighlightMode(null);
-        rememberPlace(selected.id, fallback?.path ?? null);
+        rememberPlace(selected.id, fallback ?? null);
       }
       return;
     }
@@ -831,6 +878,7 @@ export default function DataBrowser() {
         wellPath,
         activeCollection,
       );
+      if (!selection) return;
       setSelectedWells((current) => {
         if (
           current.length >= MAX_COMPARISON_SOURCES ||
@@ -843,11 +891,15 @@ export default function DataBrowser() {
         return [...current, selection];
       });
       setFocusedGridWell({ datasetId: selected.id, path: wellPath });
-      rememberPlace(selected.id, wellPath);
+      rememberPlace(selected.id, selection);
     });
   }
 
   function selectField(datasetId: string, wellPath: string, fieldPath: string) {
+    const focused = currentDatasetWell();
+    if (focused?.datasetId === datasetId && focused.path === wellPath) {
+      rememberPlace(datasetId, { ...focused, fieldPath });
+    }
     setSelectedWells((current) =>
       current.map((well) =>
         well.datasetId === datasetId && well.path === wellPath
@@ -874,7 +926,7 @@ export default function DataBrowser() {
       );
       if (!fallback) setWellHighlightMode(null);
       if (selected?.id === datasetId) {
-        rememberPlace(datasetId, fallback?.path ?? null);
+        rememberPlace(datasetId, fallback ?? null);
       }
     }
   }

@@ -638,7 +638,22 @@ export interface components {
             acquisition?: number | string | null;
             /** Path */
             path: string;
+            /**
+             * Site Number
+             * @description Stored site number, when known.
+             */
+            site_number?: number | null;
             site_position_fix?: components["schemas"]["SitePositionFixSummary"] | null;
+            /**
+             * X Um
+             * @description Well-relative X in micrometres, increasing rightward.
+             */
+            x_um?: number | null;
+            /**
+             * Y Um
+             * @description Well-relative Y in micrometres, increasing upward.
+             */
+            y_um?: number | null;
         };
         /** FilesystemEntry */
         FilesystemEntry: {

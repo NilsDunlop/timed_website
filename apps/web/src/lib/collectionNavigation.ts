@@ -10,6 +10,7 @@ export type DataCollection = {
 export type CollectionPlace = {
   datasetId: string;
   wellPath: string | null;
+  fieldPath?: string;
 };
 
 export type DatasetWell = {
@@ -132,6 +133,9 @@ export function readCollectionPlace(
     return {
       datasetId: candidate.datasetId,
       wellPath: candidate.wellPath ?? null,
+      ...(typeof candidate.fieldPath === "string" && candidate.fieldPath
+        ? { fieldPath: candidate.fieldPath }
+        : {}),
     };
   } catch {
     return null;
