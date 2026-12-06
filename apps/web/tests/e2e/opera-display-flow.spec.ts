@@ -68,7 +68,7 @@ test("Opera opens with painted fluorescence and routes each display control to i
     const name = `KURA_${plate}_48h_JUMP_CPDs`;
     await fileList.filter({ has: page.getByText(name, { exact: true }) })
       .getByRole("button", { name: "Open", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: `P1.${plate}`, exact: true })).toBeVisible();
     await page.getByRole("button", { name: `Well ${well}`, exact: true }).click();
   }
   await page.getByTestId("open-comparison").click();

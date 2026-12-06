@@ -29,10 +29,15 @@ import {
   imageChannelLabels,
 } from "../lib/imageSummary";
 import {
+  METADATA_ONLY_LABEL,
+  NO_MOA_CLASS_LABEL,
   canonicalWellAddress,
+  compoundDoseChoices,
+  compoundDoseLabel,
   doseLabel,
   hasOperaAnnotations,
   metadataLabels,
+  operaPlateLabel,
   type PlateMetadata,
 } from "../lib/plateMetadata";
 import {
@@ -49,6 +54,7 @@ import PlateGrid, {
   type PlateGridWell,
 } from "./PlateGrid";
 import SiteSelector from "./SiteSelector";
+import WellFilterPanel from "./WellFilterPanel";
 
 type Dataset = components["schemas"]["DatasetRecord"];
 type Entry = components["schemas"]["FilesystemEntry"];
@@ -105,6 +111,15 @@ const metadataColors = [
 function imageFromSummary(summary: Summary | null) {
   if (!summary) return null;
   return summary.kind === "image" ? summary : (summary.first_image ?? null);
+}
+
+function datasetHeadingName(dataset: Dataset, summary: Summary, collectionOpen: boolean): string {
+  const basename = dataset.path.split(/[\\/]/).at(-1);
+  if (summary.kind === "plate" && summary.first_image?.auto_contrast && basename?.startsWith("KURA_")) {
+    const alias = operaPlateLabel(collectionEntryName(basename).slice("KURA_".length));
+    if (alias) return dataset.name === basename ? alias : dataset.name;
+  }
+  return collectionOpen ? collectionEntryName(dataset.name) : dataset.name;
 }
 
 async function loadDatasetSummary(datasetId: string): Promise<Summary> {
@@ -966,6 +981,7 @@ export default function DataBrowser() {
     () => plateWellUnion(summary?.kind === "plate" ? summary : null, metadata?.wells ?? []),
     [summary, metadata],
   );
+  const metadataOnlyCount = Array.from(plate.byAddress.values()).filter((well) => !well.hasImages).length;
   const labels = metadataLabels(metadata);
   const focusedCoordinate = focusedGridWell && focusedGridWell.datasetId === selected?.id
     ? plate.byAddress.get(focusedGridWell.address)
@@ -977,19 +993,7 @@ export default function DataBrowser() {
     (well) => well.is_control === false && !well.moa?.trim(),
   );
 
-  const compoundOptions = useMemo(() => {
-    const compounds = new Map<string, Set<number>>();
-    for (const well of metadata?.wells ?? []) {
-      if (!well.compound || well.is_control) continue;
-      const doses = compounds.get(well.compound) ?? new Set<number>();
-      if (well.dose_um != null) doses.add(well.dose_um);
-      compounds.set(well.compound, doses);
-    }
-    return Array.from(compounds, ([compound, doses]) => ({
-      compound,
-      doses: Array.from(doses).sort((left, right) => left - right),
-    })).sort((left, right) => left.compound.localeCompare(right.compound));
-  }, [metadata]);
+  const compoundOptions = useMemo(() => compoundDoseChoices(metadata?.wells ?? []), [metadata]);
 
   const moaOptions = useMemo(
     () =>
@@ -1070,7 +1074,10 @@ export default function DataBrowser() {
         ? [
             wellMetadata.compound,
             wellMetadata.dose_um == null ? null : doseLabel(wellMetadata.dose_um, opera),
-            wellMetadata.is_control ? labels.control : wellMetadata.moa,
+            wellMetadata.is_control
+              ? labels.control
+              : wellMetadata.moa || (opera && wellMetadata.is_control === false ? NO_MOA_CLASS_LABEL : null),
+            hasImages ? null : METADATA_ONLY_LABEL,
           ]
             .filter(Boolean)
             .join(" \u00b7 ")
@@ -1331,9 +1338,7 @@ export default function DataBrowser() {
             <div>
               <p className="eyebrow">{summary.kind}</p>
               <h2 id="summary-heading">
-                {activeCollection
-                  ? collectionEntryName(selected.name)
-                  : selected.name}
+                {datasetHeadingName(selected, summary, activeCollection != null)}
               </h2>
             </div>
             {summary.kind === "image" && (
@@ -1375,14 +1380,28 @@ export default function DataBrowser() {
             )}
             {summary.kind === "plate" && (
               <>
+                {summary.physical_layout && metadataOnlyCount > 0 && (
+                  <div>
+                    <dt>Annotated wells</dt>
+                    <dd>{metadata?.wells?.length ?? 0}</dd>
+                  </div>
+                )}
                 <div>
-                  <dt>Wells</dt>
-                  <dd>{plate.byAddress.size}</dd>
+                  <dt>{summary.physical_layout ? "Imaged wells" : "Wells"}</dt>
+                  <dd>{summary.physical_layout ? plate.byAddress.size - metadataOnlyCount : plate.byAddress.size}</dd>
                 </div>
-                <div>
-                  <dt>Acquisitions</dt>
-                  <dd>{summary.acquisitions.length || "Not specified"}</dd>
-                </div>
+                {summary.physical_layout && metadataOnlyCount > 0 && (
+                  <div>
+                    <dt>{METADATA_ONLY_LABEL}</dt>
+                    <dd>{metadataOnlyCount}</dd>
+                  </div>
+                )}
+                {(!summary.physical_layout || summary.acquisitions.length > 0) && (
+                  <div>
+                    <dt>Acquisitions</dt>
+                    <dd>{summary.acquisitions.length || "Not specified"}</dd>
+                  </div>
+                )}
               </>
             )}
           </dl>
@@ -1398,26 +1417,11 @@ export default function DataBrowser() {
                   counts={matchCounts}
                 />
               ) : metadata?.available && (
-                <div className="metadata-filter-panel stack">
-                  <div className="section-heading">
-                    <div>
-                      <p className="eyebrow">Well highlighting</p>
-                      <h3>
-                        {metadata.labels
-                          ? "Find " + pluralizeFilterLabel(labels.compound)
-                          : "Find treatments"}
-                      </h3>
-                    </div>
-                    {filtersActive && (
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={clearMetadataFilters}
-                      >
-                        Clear filters
-                      </button>
-                    )}
-                  </div>
+                <WellFilterPanel
+                  title={metadata.labels ? "Find " + pluralizeFilterLabel(labels.compound) : "Find treatments"}
+                  eyebrow={metadata.labels ? "Well highlighting" : undefined}
+                  onClear={filtersActive ? clearMetadataFilters : undefined}
+                >
                   <div className="metadata-filters">
                     <label>
                       <span>
@@ -1435,17 +1439,14 @@ export default function DataBrowser() {
                         </option>
                         {compoundOptions.map(({ compound, doses }) => (
                           <option key={compound} value={compound}>
-                            {compound}
-                            {doses.length > 0
-                              ? " \u00b7 " + doses.map((dose) => doseLabel(dose)).join(", ")
-                              : ""}
+                            {compoundDoseLabel(compound, doses)}
                           </option>
                         ))}
                       </select>
                     </label>
                     <label>
                       <span>
-                        {metadata.labels ? labels.moa : "Mechanism class"}
+                        {metadata.labels ? labels.moa : "MoA class"}
                       </span>
                       <select
                         data-testid="moa-filter"
@@ -1455,7 +1456,7 @@ export default function DataBrowser() {
                         <option value="">
                           {metadata.labels
                             ? "All " + pluralizeFilterLabel(labels.moa)
-                            : "All MOA classes"}
+                            : "All MoA classes"}
                         </option>
                         {moaOptions.map((moa) => (
                           <option key={moa} value={moa}>
@@ -1465,7 +1466,7 @@ export default function DataBrowser() {
                       </select>
                     </label>
                     <label>
-                      <span>{metadata.labels ? labels.control : "Well type"}</span>
+                      <span>{metadata.labels ? labels.control : "Control status"}</span>
                       <select
                         data-testid="well-kind-filter"
                         value={wellKind}
@@ -1479,18 +1480,19 @@ export default function DataBrowser() {
                         }
                       >
                         <option value="all">All wells</option>
-                        <option value="treatment">Treatments</option>
+                        <option value="treatment">{metadata.labels ? "Treatments" : "Treated"}</option>
                         <option value="control">
                           {metadata.labels ? labels.control : "Controls"}
                         </option>
                       </select>
                     </label>
                   </div>
-                </div>
+                </WellFilterPanel>
               )}
 
               <PlateMetadataPanel
                 metadata={metadata}
+                presentation={metadata?.labels ? undefined : "data"}
                 selectedWell={focusedWellPath}
                 selectedAnnotation={focusedWellMetadata ?? null}
                 hasImages={focusedCoordinate?.hasImages}
@@ -1596,7 +1598,7 @@ export default function DataBrowser() {
                   {hasUnreportedMoa && (
                     <span>
                       <i className="moa-unreported" aria-hidden="true" />
-                      MoA class not reported
+                      {NO_MOA_CLASS_LABEL}
                     </span>
                   )}
                   {(metadata.wells ?? []).some((well) => well.is_control) && (
@@ -1605,8 +1607,8 @@ export default function DataBrowser() {
                       {labels.control}
                     </span>
                   )}
-                  {plate.byAddress.size > summary.wells.length && (
-                    <span><span aria-hidden="true">○</span> Metadata only (no images)</span>
+                  {metadataOnlyCount > 0 && (
+                    <span><span aria-hidden="true">○</span> {METADATA_ONLY_LABEL}</span>
                   )}
                 </div>
               )}

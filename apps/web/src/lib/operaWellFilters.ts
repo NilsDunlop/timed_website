@@ -2,6 +2,7 @@ import {
   annotationFields,
   annotationValue,
   hasValue,
+  NO_MOA_CLASS_LABEL,
   shown,
   type PlateMetadata,
   type WellAnnotationField,
@@ -47,8 +48,14 @@ type ChoiceFilter = {
 
 export const primaryOperaFilters: ChoiceFilter[] = [
   { key: "cellLine", label: "Cell line", all: "All cell lines", get: (well) => well.cell_line },
-  { key: "compound", label: "Compound", all: "All compounds", get: (well) => well.compound },
-  { key: "dose", label: "Dose (µM)", all: "All doses", get: (well) => well.dose_um },
+  { key: "compound", label: "Compound and dose", all: "All compounds", get: (well) => well.compound },
+  {
+    key: "moa",
+    label: "MoA class",
+    all: "All MoA classes",
+    get: (well) => well.moa,
+    format: (value) => hasValue(value) ? String(value) : NO_MOA_CLASS_LABEL,
+  },
   {
     key: "control",
     label: "Control status",
@@ -58,11 +65,11 @@ export const primaryOperaFilters: ChoiceFilter[] = [
   },
 ];
 
-export const moaFilter: ChoiceFilter = {
-  key: "moa", label: "MoA class", all: "All MoA classes", get: (well) => well.moa,
+export const exactDoseFilter: ChoiceFilter = {
+  key: "dose", label: "Dose (µM)", all: "All doses", get: (well) => well.dose_um,
 };
 
-const choiceFilters = [...primaryOperaFilters, moaFilter];
+const choiceFilters = [...primaryOperaFilters, exactDoseFilter];
 
 function choiceKey(value: Scalar): string {
   return JSON.stringify(hasValue(value) ? value : null) ?? "null";

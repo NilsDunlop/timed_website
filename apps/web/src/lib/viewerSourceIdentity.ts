@@ -4,14 +4,10 @@ import {
   findWellMetadata,
   hasOperaAnnotations,
   metadataLabels,
+  operaPlateLabel,
   wellCellLine,
 } from "./plateMetadata";
 import type { ViewerSourceState } from "./viewerSources";
-
-const OPERA_PLATE_LABELS = new Map([
-  ["U2OS_48h_JUMP_CPDs", "P1.U2OS"],
-  ["OVCAR_48h_JUMP_CPDs", "P1.OVCAR"],
-]);
 
 export type ViewerSourceIdentity = {
   compoundLabel: string;
@@ -44,6 +40,6 @@ export function viewerSourceIdentity(source: ViewerSourceState): ViewerSourceIde
     cellLine: cellLine && cellLine !== plateId ? cellLine : null,
     well: wellId ?? "Not specified",
     site: siteIdFromPath(source.path) ?? "Not specified",
-    plate: OPERA_PLATE_LABELS.get(plateId) ?? plateId,
+    plate: operaPlateLabel(plateId) ?? plateId,
   };
 }

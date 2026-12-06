@@ -16,7 +16,8 @@ function fileEntry(page: Page, name: string) {
 
 async function openPlate(page: Page, name: string) {
   await fileEntry(page, name).getByRole("button", { name: "Open", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  const heading = name === ovcar ? "P1.OVCAR" : name === u2os ? "P1.U2OS" : name;
+  await expect(page.getByRole("heading", { level: 2, name: heading, exact: true })).toBeVisible();
 }
 
 async function openData(page: Page) {

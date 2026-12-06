@@ -8,6 +8,8 @@ import {
   hasOperaAnnotations,
   hasValue,
   metadataLabels,
+  METADATA_ONLY_LABEL,
+  NO_MOA_CLASS_LABEL,
   shown,
   wellCellLine,
   type PlateMetadata,
@@ -20,6 +22,7 @@ type Props = {
   selectedAnnotation?: WellMetadata | null;
   hasImages?: boolean;
   detailsOnly?: boolean;
+  presentation?: "data";
 };
 
 const wellFactKeys = new Set([
@@ -33,6 +36,7 @@ export default function PlateMetadataPanel({
   selectedAnnotation,
   hasImages,
   detailsOnly = false,
+  presentation,
 }: Props) {
   const plate = metadata?.available ? metadata.plate : null;
   const acquisition = plate?.acquisition;
@@ -44,10 +48,13 @@ export default function PlateMetadataPanel({
 
   const labels = metadataLabels(metadata);
   const opera = hasOperaAnnotations(metadata);
+  const data = presentation === "data";
   const fields = annotationFields(metadata);
-  const omitMissing = metadata?.labels != null;
+  const omitMissing = data || metadata?.labels != null;
   const show = (value: unknown) => !omitMissing || hasValue(value);
   const showPlate = (value: unknown) => opera ? hasValue(value) : show(value);
+  const showIdentifier = (value: string | null | undefined) =>
+    showPlate(value) && (!data || value?.trim().toUpperCase() !== "NONE");
   const controlName = metadata?.labels?.control ?? "Solvent control";
   const cellLine = wellCellLine(metadata, well);
   const sourceField = fields.find((field) => field.key === "target_compound_concentration_uM");
@@ -59,9 +66,57 @@ export default function PlateMetadataPanel({
   const common = fields.filter((field) => hasValue(field.common_value) &&
     field.key !== "target_compound_concentration_uM");
   const commonKeys = new Set(common.map((field) => field.key));
-  const biological = fields.filter((field) =>
-    field.key === "target" || field.key === "pathway" || field.key === "mechanism_of_action");
+  const biological = fields.filter((field) => (
+    field.key === "target" || field.key === "pathway" || field.key === "mechanism_of_action"
+  ) && (!data || (well && hasValue(annotationValue(well, field)))));
   const density = fields.find((field) => field.key === "seeding_density_cells_per_well");
+  const densityValue = well && density ? annotationValue(well, density) : null;
+  const prominentCellLine = data && (opera || hasValue(well?.cell_line)) ? cellLine : undefined;
+  const compound = well && show(well.compound) ? shown(well.compound) : null;
+  const dose = well && show(well.dose_um) ? doseLabel(well.dose_um, opera) : null;
+  const wellDetails = (well?.details ?? []).filter((detail) =>
+    detailsOnly || !sourceDetail || detail.label !== "Source concentration (µM)");
+  const describeDataWellType = data && !opera && well?.is_control != null && hasValue(well.well_type);
+  const showBiological = well && (detailsOnly ||
+    describeDataWellType || hasValue(well.moa) ||
+    hasValue(well.target) || hasValue(well.pathway) || hasValue(well.mechanism_of_action) ||
+    (data ? wellDetails.length : well.details?.length ?? 0) > 0);
+  const hasSiteSpacing = acquisition?.site_spacing_x_mm != null &&
+    acquisition.site_spacing_y_mm != null;
+  const showAcquisition = acquisition && (!data || [
+    acquisition.plate_manufacturer,
+    acquisition.plate_model,
+    acquisition.timepoint_count,
+    acquisition.interval_minutes,
+    acquisition.sites_per_well,
+    acquisition.autofocus_enabled,
+    acquisition.plate_bottom_offset_mm,
+  ].some(hasValue) || hasSiteSpacing || Boolean(acquisition.channels?.length));
+  const additionalDetails = (additional.length > 0 || (data && (sourceDetail || hasValue(densityValue)))) && (
+    <details>
+      <summary>Additional annotations</summary>
+      <dl className="status-grid metadata-details">
+        {data && sourceDetail && (
+          <div>
+            <dt>{sourceField?.label}</dt>
+            <dd>{sourceDetail}</dd>
+          </div>
+        )}
+        {data && density && hasValue(densityValue) && (
+          <div>
+            <dt>{density.label}</dt>
+            <dd>{annotationLabel(density, densityValue)}</dd>
+          </div>
+        )}
+        {well && additional.map((field) => (
+          <div key={field.key}>
+            <dt>{field.label}</dt>
+            <dd>{annotationLabel(field, annotationValue(well, field))}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
 
   return (
     <section
@@ -85,43 +140,57 @@ export default function PlateMetadataPanel({
             <dt>Well</dt>
             <dd>{address}</dd>
           </div>
-          {well && opera && (
+          {well && (data ? hasValue(prominentCellLine) : opera) && (
             <div>
               <dt>Cell line</dt>
-              <dd>{shown(cellLine)}</dd>
+              <dd>{data ? <strong>{prominentCellLine}</strong> : shown(cellLine)}</dd>
             </div>
           )}
-          {well && show(well.compound) && (
+          {data && (compound || dose) && (
+            <div>
+              <dt>
+                {compound && dose ? `${labels.compound} and dose` : compound ? labels.compound : "Dose"}
+              </dt>
+              <dd>{[compound, dose].filter(Boolean).join(" · ")}</dd>
+            </div>
+          )}
+          {!data && compound && (
             <div>
               <dt>{labels.compound}</dt>
-              <dd>{shown(well.compound)}</dd>
+              <dd>{compound}</dd>
             </div>
           )}
-          {well && show(well.dose_um) && (
+          {!data && dose && (
             <div>
               <dt>Dose</dt>
-              <dd>{doseLabel(well.dose_um, opera)}</dd>
+              <dd>{dose}</dd>
             </div>
           )}
-          {opera && sourceDetail && (
+          {!data && opera && sourceDetail && (
             <div>
               <dt>{sourceField?.label}</dt>
               <dd>{sourceDetail}</dd>
             </div>
           )}
-          {well && opera && (
+          {well && (data ? well.is_control != null : opera) && (
             <div>
               <dt>Control status</dt>
               <dd>{well.is_control === true ? "Control" : well.is_control === false ? "Treated" : "Not specified"}</dd>
             </div>
           )}
-          {well && opera && density && (
+          {data && well && opera && !hasValue(well.moa) && well.is_control === false && (
             <div>
-              <dt>{density.label}</dt>
-              <dd>{annotationLabel(density, annotationValue(well, density))}</dd>
+              <dt>MoA class</dt>
+              <dd>{NO_MOA_CLASS_LABEL}</dd>
             </div>
           )}
-          {well && !opera && show(well.well_type) && (
+          {!data && well && opera && density && (
+            <div>
+              <dt>{density.label}</dt>
+              <dd>{annotationLabel(density, densityValue)}</dd>
+            </div>
+          )}
+          {well && !opera && (!data || well.is_control == null) && show(well.well_type) && (
             <div>
               <dt>Type</dt>
               <dd>
@@ -135,19 +204,16 @@ export default function PlateMetadataPanel({
       )}
 
       {address && !detailsOnly && !well && <p className="muted">Annotation unavailable</p>}
-      {address && !detailsOnly && hasImages === false && <p>No images available</p>}
+      {address && !detailsOnly && hasImages === false && (data ? (
+        <p><strong>{METADATA_ONLY_LABEL}</strong> · <span>No images available</span></p>
+      ) : <p>No images available</p>)}
 
       {well &&
-        (detailsOnly ||
-          well.moa ||
-          well.target ||
-          well.pathway ||
-          well.mechanism_of_action ||
-          (well.details?.length ?? 0) > 0) && (
+        showBiological && (
           <details>
             <summary>Biological annotation</summary>
             <dl className="status-grid metadata-annotation-grid">
-              {detailsOnly && show(well.well_type) && (
+              {((detailsOnly && show(well.well_type)) || describeDataWellType) && (
                 <div>
                   <dt>Treatment type</dt>
                   <dd>
@@ -187,31 +253,17 @@ export default function PlateMetadataPanel({
                   <dd>{shown(well.mechanism_of_action)}</dd>
                 </div>
               )}
-              {(well.details ?? [])
-                .filter((detail) => detailsOnly || !sourceDetail || detail.label !== "Source concentration (µM)")
-                .map((detail) => (
-                  <div key={detail.label + "\u0000" + detail.value}>
-                    <dt>{detail.label}</dt>
-                    <dd>{detail.value}</dd>
-                  </div>
-                ))}
+              {wellDetails.map((detail) => (
+                <div key={detail.label + "\u0000" + detail.value}>
+                  <dt>{detail.label}</dt>
+                  <dd>{detail.value}</dd>
+                </div>
+              ))}
             </dl>
           </details>
         )}
 
-      {well && additional.length > 0 && (
-        <details>
-          <summary>Additional annotations</summary>
-          <dl className="status-grid metadata-details">
-            {additional.map((field) => (
-              <div key={field.key}>
-                <dt>{field.label}</dt>
-                <dd>{annotationLabel(field, annotationValue(well, field))}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      )}
+      {!data && additionalDetails}
 
       {plate && (
         <details>
@@ -244,7 +296,7 @@ export default function PlateMetadataPanel({
                 </dd>
               </div>
             )}
-            {showPlate(plate.plate_barcode) && (
+            {showIdentifier(plate.plate_barcode) && (
               <div>
                 <dt>Barcode</dt>
                 <dd>{shown(plate.plate_barcode)}</dd>
@@ -256,7 +308,7 @@ export default function PlateMetadataPanel({
                 <dd>{shown(plate.experiment_date)}</dd>
               </div>
             )}
-            {showPlate(plate.cell_line) && (!opera || !well) && (
+            {showPlate(plate.cell_line) && (!opera || !well) && !prominentCellLine && (
               <div>
                 <dt>Cell line</dt>
                 <dd>{shown(plate.cell_line)}</dd>
@@ -285,7 +337,7 @@ export default function PlateMetadataPanel({
                 </dd>
               </div>
             )}
-            {showPlate(plate.dye_program) && !commonKeys.has("dye_program") && (
+            {showIdentifier(plate.dye_program) && !commonKeys.has("dye_program") && (
               <div>
                 <dt>Dye program</dt>
                 <dd>{shown(plate.dye_program)}</dd>
@@ -301,7 +353,7 @@ export default function PlateMetadataPanel({
         </details>
       )}
 
-      {acquisition && (
+      {acquisition && showAcquisition && (
         <details>
           <summary>Acquisition</summary>
           <dl className="status-grid metadata-details">
@@ -317,12 +369,12 @@ export default function PlateMetadataPanel({
                 </dd>
               </div>
             )}
-            {show(acquisition.timepoint_count) && (
+            {(show(acquisition.timepoint_count) || (data && hasValue(acquisition.interval_minutes))) && (
               <div>
                 <dt>Time course</dt>
                 <dd>
                   {acquisition.timepoint_count == null
-                    ? "Not specified"
+                    ? data ? `${acquisition.interval_minutes?.toLocaleString()} min interval` : "Not specified"
                     : String(acquisition.timepoint_count) +
                       (acquisition.timepoint_count === 1
                         ? " timepoint"
@@ -341,7 +393,7 @@ export default function PlateMetadataPanel({
                 <dd>{shown(acquisition.sites_per_well)}</dd>
               </div>
             )}
-            {(!omitMissing ||
+            {(data ? hasSiteSpacing : !omitMissing ||
               acquisition.site_spacing_x_mm != null ||
               acquisition.site_spacing_y_mm != null) && (
               <div>
@@ -386,6 +438,7 @@ export default function PlateMetadataPanel({
           )}
         </details>
       )}
+      {data && additionalDetails}
     </section>
   );
 }

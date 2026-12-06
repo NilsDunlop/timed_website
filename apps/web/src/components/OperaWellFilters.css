@@ -2,10 +2,6 @@
   margin: 0.3rem 0 0;
 }
 
-.opera-filter-panel .opera-filter-controls {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-}
-
 .opera-filter-panel .opera-filter-controls label {
   min-width: 0;
 }
@@ -15,6 +11,16 @@
   min-width: 0;
 }
 
+@media (width > 52rem) {
+  .opera-filter-panel .opera-filter-controls {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  }
+
+  .opera-filter-panel .opera-primary-filters .opera-compound-filter {
+    grid-column: span 2;
+  }
+}
+
 .opera-filter-more[open] > summary {
   margin-bottom: 0.75rem;
 }
@@ -22,4 +28,22 @@
 .opera-filter-more > summary {
   cursor: pointer;
   font-weight: 650;
+}
+
+.opera-collapsed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.opera-filter-more[open] + .opera-collapsed-filters {
+  display: none;
+}
+
+.opera-collapsed-filters button {
+  overflow-wrap: anywhere;
+  text-align: start;
 }

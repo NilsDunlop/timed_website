@@ -4,6 +4,7 @@ import { connect, disconnect, expect, test } from "./fixtures";
 
 const ovcar = "KURA_OVCAR_48h_JUMP_CPDs";
 const u2os = "KURA_U2OS_48h_JUMP_CPDs";
+const plateLabels = new Map([[ovcar, "P1.OVCAR"], [u2os, "P1.U2OS"]]);
 const allU2os = ["B18", "C13", "C14", "C15", "C16"];
 const rows384 = Array.from("ABCDEFGHIJKLMNOP");
 const columns384 = Array.from({ length: 24 }, (_, index) => String(index + 1));
@@ -37,10 +38,10 @@ async function openFixtureFolder(page: Page) {
     .getByRole("button", { name: "Open folder" }).click();
 }
 
-async function openPlate(page: Page, name: string) {
+async function openPlate(page: Page, name: string, label = plateLabels.get(name) ?? name) {
   await page.locator(".file-list li").filter({ has: page.getByText(name, { exact: true }) })
     .getByRole("button", { name: "Open", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: label, exact: true })).toBeVisible();
   const id = new URL(page.url()).searchParams.get("dataset");
   if (!id) throw new Error("Expected Data to identify the linked plate");
   return id;
@@ -90,6 +91,9 @@ for (const width of [1440, 720]) {
     await openFixtureFolder(page);
     await openPlate(page, u2os);
 
+    const coverage = page.locator(".summary-panel > .status-grid");
+    await expect(coverage.locator("dt")).toHaveText(["Format", "Annotated wells", "Imaged wells", "Metadata only"]);
+    await expect(coverage.locator("dd")).toHaveText(["OME-Zarr 0.5 · Zarr v3", "4", "3", "2"]);
     const grid = page.getByRole("grid", { name: "Plate wells" });
     await expect(grid.locator("[data-plate-row]")).toHaveText(rows384);
     await expect(grid.locator("[data-plate-column]")).toHaveText(columns384);
@@ -126,7 +130,7 @@ for (const width of [1440, 720]) {
     await well(page, "C13").press("Enter");
     await expect(page.getByTestId("plate-metadata")).toContainText("Aloxistatin");
     await expect(page.getByTestId("plate-metadata")).toContainText("No images available");
-    await expect(page.getByText(/Metadata only \(no images\)$/)).toBeVisible();
+    await expect(page.getByLabel("Well color legend").getByText(/Metadata only$/)).toBeVisible();
     await expect(card(page, u2os, "C13")).toHaveCount(0);
     await expectLinkPaths(page.getByTestId("open-selected"), ["C14_s5.zarr"]);
     await expectMatches(page, allU2os);
@@ -194,21 +198,38 @@ test("combines exact filters and keeps zero, false and unknown separate without 
   const criteria = (name: string) => page.getByLabel(name, { exact: true });
   const select = (name: string, label: string) => criteria(name).selectOption({ label });
   const legend = page.getByLabel("Well color legend", { exact: true });
-  const unreported = legend.getByText("MoA class not reported", { exact: true }).locator("i");
+  const more = page.getByText("More filters", { exact: true });
+  const unreported = legend.getByText("No MoA class", { exact: true }).locator("i");
   await expect(unreported).toHaveCSS("background-color", await well(page, "C14").evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   ));
-  await expect(legend.getByText(/Metadata only \(no images\)$/)).toBeVisible();
+  await expect(legend.getByText(/Metadata only$/)).toBeVisible();
   await expect(well(page, "C13")).toHaveAccessibleDescription(/no images available/i);
   await expect(well(page, "C14")).toHaveAttribute("data-has-images", "true");
   await expect(legend.locator("i.control")).toBeVisible();
 
-  await select("Compound", "Aloxistatin");
+  const compound = "Compound and dose";
+  await expect(criteria(compound)).toHaveValue("");
+  await expect(criteria("Cell line")).toBeVisible();
+  await expect(criteria("MoA class")).toBeVisible();
+  await expect(criteria("Dose (µM)")).toBeHidden();
+  await more.press("Enter");
   await select("Dose (µM)", "0.083333");
+  await expectMatches(page, ["C13", "C14"]);
+  await more.press("Enter");
+  const clearDose = page.getByRole("button", { name: "Clear Dose 0.083333 µM filter", exact: true });
+  await expect(clearDose).toBeVisible();
+  await select(compound, "Aloxistatin · 0.083333 µM");
+  await expectMatches(page, ["C13"]);
+  await clearDose.press("Enter");
+  await expect(more).toBeFocused();
+  await expect(clearDose).toHaveCount(0);
+  await expect(criteria(compound)).toHaveValue(JSON.stringify("Aloxistatin"));
   await expectMatches(page, ["C13"]);
   await well(page, "C13").click();
   await expect(page.getByTestId("plate-metadata")).toContainText("No images available");
   await clear.click();
+  await more.press("Enter");
   await select("Dose (µM)", "0");
   await select("Control status", "Treated");
   await expectMatches(page, []);
@@ -216,20 +237,30 @@ test("combines exact filters and keeps zero, false and unknown separate without 
   await expectMatches(page, ["B18"]);
   await clear.click();
 
-  await page.getByText("More filters", { exact: true }).click();
-  await select("MoA class", "Not specified");
+  await select("MoA class", "No MoA class");
   await expectMatches(page, ["B18", "C13", "C14"]);
-  await select("Image availability", "No images");
+  await select("Image availability", "Metadata only");
   await expectMatches(page, ["B18", "C13"]);
+  await more.press("Enter");
+  const clearImages = page.getByRole("button", { name: "Clear Metadata only filter", exact: true });
+  await expect(clearImages).toBeVisible();
+  await clearImages.press("Enter");
+  await expect(more).toBeFocused();
+  await expectMatches(page, ["B18", "C13", "C14"]);
   await clear.click();
 
-  if (!await criteria("Secondary field").isVisible()) {
-    await page.getByText("More filters", { exact: true }).click();
-  }
+  await more.press("Enter");
   await expect(criteria("Secondary field").getByRole("option", { name: "Lot number" })).toHaveCount(0);
   await select("Secondary field", "ChEMBL ID");
   await criteria("ChEMBL ID").fill("chembl63440");
   await expectMatches(page, ["C13"]);
+  await more.press("Enter");
+  const clearSecondary = page.getByRole("button", { name: "Clear ChEMBL ID · chembl63440 filter", exact: true });
+  await expect(clearSecondary).toBeVisible();
+  await clearSecondary.press("Enter");
+  await expect(more).toBeFocused();
+  await expectMatches(page, allU2os);
+  await more.press("Enter");
   await select("Secondary field", "Seeding density");
   await criteria("Seeding density (cells/well)").fill("400");
   await expectMatches(page, ["C13", "C14", "C15"]);
@@ -246,10 +277,7 @@ test("combines exact filters and keeps zero, false and unknown separate without 
   await expectMatches(page, ["C13", "C14"]);
   await expect(legend.getByText("TUB", { exact: true })).toHaveCount(0);
   await expect(unreported).toBeVisible();
-  if (!await criteria("MoA class").isVisible()) {
-    await page.getByText("More filters", { exact: true }).click();
-  }
-  await select("MoA class", "Not specified");
+  await select("MoA class", "No MoA class");
   await expectMatches(page, ["C13", "C14"]);
   await select("Control status", "Treated");
   await expectMatches(page, ["C14"]);
@@ -280,7 +308,7 @@ test("ignores an older plate response when a newly selected plate finishes first
     const olderResponse = page.waitForResponse(routeMatch);
     release();
     await olderResponse;
-    await expect(page.getByRole("heading", { level: 2, name: u2os, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "P1.U2OS", exact: true })).toBeVisible();
     await expect.poll(() => addresses(page)).toEqual(allU2os);
     await well(page, "C13").click();
     await expect(page.getByTestId("plate-metadata")).toContainText("Aloxistatin");
@@ -389,5 +417,29 @@ test("keeps valid fields open after annotation validation fails in Data, direct,
   await expect(status).toHaveText("Viewer failed");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(warning).toContainText(detail);
+  await disconnect(page);
+});
+
+test("preserves an explicit Opera link name after reload", async ({ page }) => {
+  await openFixtureFolder(page);
+  const defaultEntry = openedPlate(page, u2os);
+  if (await defaultEntry.count()) {
+    await defaultEntry.locator("..").getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(defaultEntry).toHaveCount(0);
+  }
+  const name = "October follow-up plate";
+  const registry = "**/backend/api/datasets";
+  await page.route(registry, (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const body = route.request().postDataJSON() as { path: string };
+    return route.continue({ postData: { ...body, name } });
+  });
+  await openPlate(page, u2os, name);
+  await page.unroute(registry);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  await expect(well(page, "C14")).toBeEnabled();
+  await openedPlate(page, name).locator("..").getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(openedPlate(page, name)).toHaveCount(0);
   await disconnect(page);
 });

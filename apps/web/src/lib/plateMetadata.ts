@@ -7,6 +7,18 @@ export type PlateMetadataLabels = components["schemas"]["PlateMetadataLabels"];
 export type WellAnnotationField = NonNullable<PlateMetadata["annotation_fields"]>[number];
 type WellAnnotationValue = string | number | boolean | null | undefined;
 
+export const NO_MOA_CLASS_LABEL = "No MoA class";
+export const METADATA_ONLY_LABEL = "Metadata only";
+
+const operaPlateLabels = new Map([
+  ["U2OS_48h_JUMP_CPDs", "P1.U2OS"],
+  ["OVCAR_48h_JUMP_CPDs", "P1.OVCAR"],
+]);
+
+export function operaPlateLabel(plateId: string): string | undefined {
+  return operaPlateLabels.get(plateId);
+}
+
 const wellFieldDefinitions = {
   well_type: { label: "Well type", kind: "categorical" },
   seeding_density_cells_per_well: { label: "Seeding density", kind: "number", unit: "cells/well" },
@@ -43,6 +55,25 @@ export function metadataLabels(
 export function doseLabel(value: number | null | undefined, exact = false): string {
   if (value == null) return "Not specified";
   return (exact ? String(value) : value.toLocaleString(undefined, { maximumFractionDigits: 4 })) + " µM";
+}
+
+export function compoundDoseChoices(wells: readonly WellMetadata[], includeControls = false) {
+  const compounds = new Map<string, Set<number>>();
+  for (const well of wells) {
+    if (!well.compound || (!includeControls && well.is_control)) continue;
+    const doses = compounds.get(well.compound) ?? new Set<number>();
+    if (well.dose_um != null) doses.add(well.dose_um);
+    compounds.set(well.compound, doses);
+  }
+  return Array.from(compounds, ([compound, doses]) => ({
+    compound,
+    doses: Array.from(doses).sort((left, right) => left - right),
+  })).sort((left, right) => left.compound.localeCompare(right.compound));
+}
+
+export function compoundDoseLabel(compound: string, doses: readonly number[], exact = false): string {
+  if (doses.length === 0) return compound;
+  return `${compound} · ${doses.map((dose) => doseLabel(dose, exact)).join(", ")}`;
 }
 
 export function hasOperaAnnotations(metadata: PlateMetadata | null | undefined): boolean {
