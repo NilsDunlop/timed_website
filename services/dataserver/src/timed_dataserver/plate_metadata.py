@@ -19,8 +19,10 @@ from .models import (
     PlateAcquisitionSummary,
     PlateExperimentSummary,
     PlateMetadataResponse,
+    WellAnnotationValue,
     WellMetadataSummary,
 )
+from .opera_annotation_fields import OPERA_ANNOTATION_FIELDS, opera_annotation_values
 from .paths import PathForbiddenError, PathNotFoundError, RootGuard, error_reason
 
 DATASET_NAME = re.compile(
@@ -28,7 +30,7 @@ DATASET_NAME = re.compile(
 )
 OPERA_PLATES = frozenset({"KURA_OVCAR_48h_JUMP_CPDs", "KURA_U2OS_48h_JUMP_CPDs"})
 _OPERA_PARQUET = "timed_moac_plate_metadata.parquet"
-_OPERA_COLUMNS = (
+_OPERA_SUMMARY_COLUMNS = (
     "well",
     "well_type",
     "cmpdname",
@@ -50,6 +52,9 @@ _OPERA_COLUMNS = (
     "passage",
     "seeding_density_cells_per_well",
     "dye_program",
+)
+_OPERA_COLUMNS = tuple(
+    dict.fromkeys((*_OPERA_SUMMARY_COLUMNS, *(field.key for field in OPERA_ANNOTATION_FIELDS)))
 )
 
 
@@ -171,7 +176,9 @@ def _well_metadata(row: dict[str, str]) -> WellMetadataSummary:
     )
 
 
-def _opera_well(row: dict[str, Any], well: str) -> WellMetadataSummary:
+def _opera_well(
+    row: dict[str, Any], well: str, annotations: dict[str, WellAnnotationValue]
+) -> WellMetadataSummary:
     dose = _float(row.get("dose_uM"))
     source_dose = _float(row.get("target_compound_concentration_uM"))
     if any(value is not None and not math.isfinite(value) for value in (dose, source_dose)):
@@ -195,6 +202,7 @@ def _opera_well(row: dict[str, Any], well: str) -> WellMetadataSummary:
         cell_line=_text(row.get("cell_line")),
         seeding_density_cells_per_well=_int(row.get("seeding_density_cells_per_well")),
         details=details,
+        annotations=annotations or None,
     )
 
 
@@ -225,14 +233,19 @@ def _opera_annotations(path: Path, stem: str) -> PlateMetadataResponse:
     if not rows:
         return PlateMetadataResponse(available=False)
 
-    wells = {}
+    well_rows = {}
     for row in rows:
         well = row["well"]
         if not isinstance(well, str) or not well.strip():
             raise PlateMetadataError(f"Well metadata {context} contains an empty or invalid well")
-        if well in wells:
+        if well in well_rows:
             raise PlateMetadataError(f"Well metadata {context} contains duplicate well {well!r}")
-        wells[well] = _opera_well(row, well)
+        well_rows[well] = row
+
+    try:
+        fields, annotations = opera_annotation_values(rows)
+    except ValueError as exc:
+        raise PlateMetadataError(f"Invalid annotation in {context}: {exc}") from exc
 
     return PlateMetadataResponse(
         available=True,
@@ -251,7 +264,11 @@ def _opera_annotations(path: Path, stem: str) -> PlateMetadataResponse:
             ),
             dye_program=_text(_common_value(rows, "dye_program")),
         ),
-        wells=list(wells.values()),
+        wells=[
+            _opera_well(row, well, values)
+            for (well, row), values in zip(well_rows.items(), annotations, strict=True)
+        ],
+        annotation_fields=fields,
     )
 
 

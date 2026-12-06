@@ -127,8 +127,10 @@ for (const width of [1440, 720]) {
     const requests = observeDataRequests(page);
     await openSiteFixtures(page);
     await openPlate(page, u2os);
-    await expect(page.getByRole("button", { name: "Well C13", exact: true })
-      .and(page.locator(":enabled"))).toHaveCount(0);
+    const annotationOnly = page.getByRole("button", { name: "Well C13", exact: true });
+    await expect(annotationOnly).toBeEnabled();
+    await annotationOnly.click();
+    await expect(page.getByTestId("plate-metadata")).toContainText("No images available");
     await expect(page.getByTestId("open-selected")).toHaveCount(0);
     expect(requests.fieldLists).toEqual([]);
 
@@ -367,6 +369,9 @@ test.describe("compact touch site picker", () => {
 test("keeps native zero-based paths and acquisition labels in the field list", async ({ page }) => {
   await openSiteFixtures(page);
   await openPlate(page, "native-sites");
+  const grid = page.getByRole("grid", { name: "Plate wells" });
+  await expect(grid.locator("[data-plate-row]")).toHaveText(["A"]);
+  await expect(grid.locator("[data-plate-column]")).toHaveText(["1"]);
   await page.getByRole("button", { name: "Well A1", exact: true }).click();
   const list = page.getByRole("combobox", { name: /^Site for native-sites/ });
   await expect(list.getByRole("option")).toHaveText([
@@ -386,6 +391,9 @@ test("keeps native zero-based paths and acquisition labels in the field list", a
 test("opens both Uppsala fields through its labelled two-site list", async ({ page }) => {
   await openData(page);
   await openPlate(page, "test_plate");
+  const grid = page.getByRole("grid", { name: "Plate wells" });
+  await expect(grid.locator("[data-plate-row]")).toHaveText(["A", "B"]);
+  await expect(grid.locator("[data-plate-column]")).toHaveText(["1", "2"]);
   await page.getByRole("button", { name: "Well A1", exact: true }).click();
   const list = page.getByRole("combobox", { name: /^Site for test_plate/ });
   const open = page.getByTestId("open-selected");

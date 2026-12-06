@@ -940,6 +940,8 @@ export interface components {
         };
         /** PlateMetadataResponse */
         PlateMetadataResponse: {
+            /** Annotation Fields */
+            annotation_fields?: components["schemas"]["WellAnnotationField"][] | null;
             /** Available */
             available: boolean;
             /** Category Colors */
@@ -969,6 +971,11 @@ export interface components {
             ome_zarr_version: string;
             /** Path */
             path: string;
+            /**
+             * Physical Layout
+             * @description Whether the TIMED plate axes describe its verified physical layout.
+             */
+            physical_layout?: boolean | null;
             /** Rows */
             rows: string[];
             /** Wells */
@@ -1307,6 +1314,22 @@ export interface components {
         };
         /** @enum {string} */
         ValueFormat: "scaled" | "integrated" | "distance" | "number" | "area" | "ratio" | "count" | "px^3" | "px^4" | "px^5" | "px^6" | "px^7" | "percent" | "fraction" | "rad" | "cells/px²" | "nuclear diameters";
+        /** WellAnnotationField */
+        WellAnnotationField: {
+            common_value?: components["schemas"]["WellAnnotationValue"];
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "categorical" | "number" | "boolean" | "text";
+            /** Label */
+            label: string;
+            /** Unit */
+            unit?: string | null;
+        };
+        WellAnnotationValue: string | number | boolean | null;
         /** WellBlockResponse */
         WellBlockResponse: {
             /** Dmso */
@@ -1376,6 +1399,10 @@ export interface components {
         WellMeasurementStatus: "measured" | "no_contributors" | "unavailable" | "ambiguous";
         /** WellMetadataSummary */
         WellMetadataSummary: {
+            /** Annotations */
+            annotations?: {
+                [key: string]: components["schemas"]["WellAnnotationValue"];
+            } | null;
             /** Cell Line */
             cell_line?: string | null;
             /** Compound */

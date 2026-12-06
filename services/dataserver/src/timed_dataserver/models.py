@@ -335,6 +335,12 @@ class PlateSummary(ApiModel):
     path: str
     rows: list[str]
     columns: list[str]
+    physical_layout: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Whether the TIMED plate axes describe its verified physical layout.",
+    )
     acquisitions: list[AcquisitionSummary]
     wells: list[WellSummary]
     first_image: ImageSummary | None = None
@@ -429,6 +435,25 @@ class PlateMetadataLabels(ApiModel):
     control: str
 
 
+type WellAnnotationValue = str | int | float | bool | None
+
+
+class WellAnnotationField(ApiModel):
+    key: str
+    label: str
+    kind: Literal["categorical", "number", "boolean", "text"]
+    unit: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+    common_value: WellAnnotationValue = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+
+
 class WellMetadataSummary(ApiModel):
     well: str
     well_type: str | None = None
@@ -459,12 +484,22 @@ class WellMetadataSummary(ApiModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    annotations: dict[str, WellAnnotationValue] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
 
 
 class PlateMetadataResponse(ApiModel):
     available: bool
     plate: PlateExperimentSummary | None = None
     wells: list[WellMetadataSummary] = Field(default_factory=list)
+    annotation_fields: list[WellAnnotationField] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
     labels: PlateMetadataLabels | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

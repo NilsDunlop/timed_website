@@ -1,0 +1,25 @@
+.opera-filter-panel .section-heading p {
+  margin: 0.3rem 0 0;
+}
+
+.opera-filter-panel .opera-filter-controls {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.opera-filter-panel .opera-filter-controls label {
+  min-width: 0;
+}
+
+.opera-filter-panel .opera-filter-controls :is(select, input) {
+  width: 100%;
+  min-width: 0;
+}
+
+.opera-filter-more[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+.opera-filter-more > summary {
+  cursor: pointer;
+  font-weight: 650;
+}

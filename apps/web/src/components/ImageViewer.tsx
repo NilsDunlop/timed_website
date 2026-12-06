@@ -281,6 +281,12 @@ function ViewerSourceFacts({
           <dd>{identity.concentration}</dd>
         </div>
       )}
+      {identity.cellLine && (
+        <div>
+          <dt>Cell line</dt>
+          <dd>{identity.cellLine}</dd>
+        </div>
+      )}
       <div>
         <dt>Well</dt>
         <dd>{identity.well}</dd>

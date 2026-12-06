@@ -16,6 +16,7 @@ import tifffile
 
 from .packed import PackedCatalogue, PackedMember
 from .paths import os_error_reason
+from .plate_axes import MAX_GENERIC_PLATE_AXIS, MAX_GENERIC_PLATE_CELLS, plate_row_name
 from .tar_io import (
     TAR_BLOCK_SIZE,
     NotRegularFileError,
@@ -30,8 +31,6 @@ from .tar_io import (
 MAX_PACKED_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_PACKED_FIELD_BYTES = 256 * 1024 * 1024
 MAX_PACKED_CHANNELS = 256
-MAX_GENERIC_PLATE_AXIS = 4096
-MAX_GENERIC_PLATE_CELLS = 65_536
 GENERIC_CHUNK_EDGE = 1080
 _TAR_BLOCK_SIZE = TAR_BLOCK_SIZE
 _WELL_PATTERN = re.compile(r"(?P<row>[A-Za-z]+)(?P<column>[0-9]+)")
@@ -484,14 +483,6 @@ def _row_order(row: str) -> tuple[int, str, str]:
     return number, row.casefold(), row
 
 
-def _row_name(number: int) -> str:
-    result = ""
-    while number > 0:
-        number, remainder = divmod(number - 1, 26)
-        result = chr(ord("A") + remainder) + result
-    return result
-
-
 def _catalogue_geometry(
     catalogue: PackedCatalogue,
     image: PackedImageSpec,
@@ -550,7 +541,7 @@ def _catalogue_geometry(
         image_shape=image.image_shape,
         chunk_shape=(chunk_shape[0], chunk_shape[1]),
         sites=tuple(sorted(sites)),
-        plate_rows=tuple(_row_name(number) for number in range(1, maximum_row + 1)),
+        plate_rows=tuple(plate_row_name(number) for number in range(1, maximum_row + 1)),
         plate_columns=tuple(range(1, maximum_column + 1)),
     )
     return geometry, tuple(sorted(channels)), tuple(sorted(experiments))

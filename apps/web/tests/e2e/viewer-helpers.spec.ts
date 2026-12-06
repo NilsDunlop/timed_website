@@ -159,6 +159,7 @@ test("viewerSourceIdentity describes legacy plate metadata", () => {
     compoundLabel: "Compound",
     compound: "Staurosporine",
     concentration: "10 µM",
+    cellLine: null,
     well: "C03",
     site: "1",
     plate: "PB100140_P2.1",
@@ -167,6 +168,7 @@ test("viewerSourceIdentity describes legacy plate metadata", () => {
     compoundLabel: "Compound",
     compound: "Control",
     concentration: "Not specified",
+    cellLine: null,
     well: "C04",
     site: "2",
     plate: "PB100140_P2.1",
@@ -175,6 +177,7 @@ test("viewerSourceIdentity describes legacy plate metadata", () => {
     compoundLabel: "Compound",
     compound: "Not specified",
     concentration: "Not specified",
+    cellLine: null,
     well: "B02",
     site: "0",
     plate: "Not specified",
@@ -196,6 +199,7 @@ test("viewerSourceIdentity uses labelled metadata and hides a missing dose", () 
     compoundLabel: "Gene",
     compound: "EMPTY",
     concentration: null,
+    cellLine: null,
     well: "A01",
     site: "1",
     plate: "SQ00014610",
@@ -203,4 +207,61 @@ test("viewerSourceIdentity uses labelled metadata and hides a missing dose", () 
   expect(viewerSourceIdentity(viewerSource("A02_s3.zarr", metadata)).concentration).toBe(
     "10 µM",
   );
+});
+
+test("viewerSourceIdentity uses the Opera series label independently of replicate", () => {
+  const u2os: PlateMetadata = {
+    available: true,
+    plate: { plate_id: " U2OS_48h_JUMP_CPDs ", plate_replicate: 7 },
+    annotation_fields: [],
+    wells: [
+      {
+        well: "C14",
+        compound: "Dexamethasone",
+        dose_um: 0.083333,
+        cell_line: "U2OS",
+        is_control: false,
+      },
+      { well: "C15", cell_line: "Kuramochi", is_control: null },
+    ],
+  };
+  const ovcar: PlateMetadata = {
+    available: true,
+    plate: { plate_id: "OVCAR_48h_JUMP_CPDs" },
+    annotation_fields: [],
+    wells: [{ well: "C13", compound: "DMSO", dose_um: 0, cell_line: "OVCAR3", is_control: true }],
+  };
+
+  expect(viewerSourceIdentity(viewerSource("C14_s5.zarr", u2os))).toMatchObject({
+    plate: "P1.U2OS",
+    cellLine: "U2OS",
+    well: "C14",
+    site: "5",
+    concentration: "0.083333 µM",
+  });
+  expect(viewerSourceIdentity(viewerSource("C15_s1.zarr", u2os))).toMatchObject({
+    plate: "P1.U2OS",
+    cellLine: "Kuramochi",
+  });
+  expect(viewerSourceIdentity(viewerSource("C13_s2.zarr", ovcar))).toMatchObject({
+    plate: "P1.OVCAR",
+    cellLine: "OVCAR3",
+    well: "C13",
+    site: "2",
+    concentration: "0 µM",
+  });
+});
+
+test("viewerSourceIdentity keeps an unrecognised plate ID", () => {
+  const metadata: PlateMetadata = {
+    available: true,
+    plate: { plate_id: "u2os_48h_JUMP_CPDs", plate_replicate: 1 },
+    annotation_fields: [],
+    wells: [{ well: "C14", cell_line: "U2OS", is_control: null }],
+  };
+
+  expect(viewerSourceIdentity(viewerSource("C14_s5.zarr", metadata))).toMatchObject({
+    plate: "u2os_48h_JUMP_CPDs",
+    cellLine: "U2OS",
+  });
 });

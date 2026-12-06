@@ -452,6 +452,25 @@ const { title } = Astro.props;
     overflow-x: auto;
   }
 
+  .well-grid-physical {
+    min-width: 0;
+    max-width: 100%;
+    scroll-padding-inline-start: 2.85rem;
+  }
+
+  .well-grid-physical:focus-visible {
+    outline: 2px solid #245b33;
+    outline-offset: 2px;
+  }
+
+  .well-grid-physical :is(.well-grid-corner, .well-row-label) {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 2;
+    background: white;
+    box-shadow: 0 -0.175rem white, 0 0.175rem white;
+  }
+
   .well-label {
     display: grid;
     min-width: 2.5rem;
@@ -527,6 +546,27 @@ const { title } = Astro.props;
     filter: grayscale(0.75);
   }
 
+  .well.well-annotation-only {
+    border-style: dashed;
+    position: relative;
+  }
+
+  .well .well-no-image {
+    position: absolute;
+    inset-block-start: 0.12rem;
+    inset-inline-end: 0.14rem;
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .well.well-inspected:not(:focus-visible) {
+    outline: 0.14rem solid #244c30;
+    outline-offset: 0.1rem;
+    position: relative;
+    z-index: 1;
+  }
+
   .well.missing {
     display: grid;
     min-width: 3rem;
@@ -534,6 +574,16 @@ const { title } = Astro.props;
     place-items: center;
     color: #9da59e;
     border: 1px dashed #d5dbd5;
+  }
+
+  .well-grid-physical .well {
+    min-height: 2.5rem;
+  }
+
+  .well-grid-physical .well.missing {
+    border: 1px solid #e3ebe3;
+    border-radius: 0.35rem;
+    background: #f7faf7;
   }
 
   .selection-hint {

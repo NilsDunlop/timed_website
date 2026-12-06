@@ -36,6 +36,7 @@ def _write_opera_plate(
     config = {
         "source": "opera",
         "plate_name": path.stem,
+        "wellplate_type": {"Num_wells_y": 16, "Num_wells_x": 24},
         "stage_xy_frame": (
             "well_relative: field centre minus well centre, mm; "
             "x toward higher column numbers, y toward higher row letters (as Squid); "
@@ -129,25 +130,38 @@ def _write_native_plate(path: Path, pixels: np.ndarray) -> None:
 
 
 def write_fixture_site_stores(root: Path, metadata: Path) -> None:
-    """Write Opera plate pairs with a missing site and a metadata-only well."""
+    """Write Opera fixtures with sparse sites and wells with differing coverage."""
     root.mkdir()
     pixels = np.arange(2 * 5 * 64 * 64, dtype=np.uint16).reshape(2, 5, 64, 64) % 4096
     ovcar = "KURA_OVCAR_48h_JUMP_CPDs"
     u2os = "KURA_U2OS_48h_JUMP_CPDs"
     all_sites = (1, 2, 3, 4, 5)
     _write_opera_plate(root / f"{ovcar}.zarr", {"C13": all_sites, "C14": all_sites}, pixels)
-    _write_opera_plate(root / f"{u2os}.zarr", {"C14": all_sites, "C15": (1, 3, 4, 5)}, pixels)
+    _write_opera_plate(
+        root / f"{u2os}.zarr",
+        {"C14": all_sites, "C15": (1, 3, 4, 5), "C16": (1, 2)},
+        pixels,
+    )
     _write_native_plate(root / "native-sites.zarr", pixels)
     pq.write_table(
         pa.table(
             {
-                "plate": [ovcar, ovcar, u2os, u2os, u2os],
-                "well": ["C13", "C14", "C13", "C14", "C15"],
-                "plate_barcode": ["NONE"] * 5,
-                "cell_line": ["OVCAR3", "Kuramochi", "U2OS", "U2OS", "U2OS"],
-                "cmpdname": ["DMSO", "DMSO", "Aloxistatin", "Dexamethasone", "DMSO"],
-                "is_control": [True, True, False, False, True],
-                "dose_uM": [0.0, 0.0, 0.083333, 0.083333, 0.0],
+                "plate": [ovcar, ovcar, u2os, u2os, u2os, u2os],
+                "well": ["C13", "C14", "B18", "C13", "C14", "C15"],
+                "plate_barcode": ["NONE"] * 6,
+                "cell_line": ["OVCAR3", "Kuramochi", "Kuramochi", "U2OS", "U2OS", "U2OS"],
+                "cmpdname": ["DMSO", "Aloxistatin", None, "Aloxistatin", "Dexamethasone", "DMSO"],
+                "is_control": [True, False, None, False, False, True],
+                "dose_uM": [0.0, 0.083333, 0.0, 0.083333, 0.083333, 0.0],
+                "target_compound_concentration_uM": [0.0, 0.0833333, None, None, None, 0.0],
+                "seeding_density_cells_per_well": [500, 1000, 1400, 400, 400, 400],
+                "withdrawn_flag": [None, False, None, False, True, None],
+                "moa": [None, None, None, None, None, "TUB"],
+                "mechanism_of_action": [
+                    None, None, None, None, "Glucocorticoid receptor agonist", None
+                ],
+                "chembl_id": [None, "CHEMBL63440", None, "CHEMBL63440", "CHEMBL1", None],
+                "lot_number": pa.array([None] * 6, type=pa.string()),
             }
         ),
         metadata / "timed_moac_plate_metadata.parquet",

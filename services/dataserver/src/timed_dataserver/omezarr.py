@@ -31,6 +31,7 @@ from .models import (
     WindowSummary,
 )
 from .paths import PathForbiddenError, error_reason
+from .plate_axes import MAX_GENERIC_PLATE_AXIS, MAX_GENERIC_PLATE_CELLS, plate_row_name
 
 FIELD_NAME = re.compile(r"^(?P<row>[A-Za-z]+)(?P<column>\d+)_s(?P<site>\d+)\.zarr$")
 METADATA_LIMIT = 8 * 1024 * 1024
@@ -38,6 +39,9 @@ PIXEL_SIZE_MICROMETERS = 0.3
 _OPERA_STAGE_FRAME = (
     "well_relative: field centre minus well centre, mm; "
     "x toward higher column numbers, y toward higher row letters"
+)
+_TIMED_384_WELL_MODELS = frozenset(
+    {"384 PerkinElmer CellCarrier Ultra", "ViewPlate 384-well", "PhenoPlate 384-well"}
 )
 
 type CollectionField = tuple[str, str, int, Path]
@@ -104,6 +108,14 @@ def _metadata_child(root: Path, relative: str) -> Path:
     if not resolved.is_relative_to(resolved_root):
         raise OmeZarrError(f"Metadata path escapes its store: {relative}")
     return candidate
+
+
+def _optional_store_json(store: Path, filename: str) -> dict[str, Any]:
+    try:
+        path = _metadata_child(store, filename)
+        return _read_json(path) if path.is_file() else {}
+    except (OSError, OmeZarrError):
+        return {}
 
 
 def _normal_attributes(attributes: Any) -> dict[str, Any]:
@@ -621,14 +633,7 @@ def _native_well_fields(store: Path, well_path: str) -> WellFieldsResponse:
 
 def _opera_site_positions(store: Path) -> dict[int, tuple[float, float]]:
     """Resolve Opera's well-relative stage grid into upward-positive coordinates."""
-    try:
-        path = _metadata_child(store, "acquisition_config.json")
-        if not path.is_file():
-            return {}
-        config = _read_json(path)
-    except (OSError, OmeZarrError):
-        # The optional spatial map can be unavailable while every field remains usable.
-        return {}
+    config = _optional_store_json(store, "acquisition_config.json")
     frame = config.get("stage_xy_frame")
     if (
         config.get("source") != "opera"
@@ -758,6 +763,33 @@ def _native_plate_summary(store: Path, descriptor: StoreDescriptor) -> PlateSumm
     )
 
 
+def _timed_plate_dimensions(store: Path) -> tuple[int, int] | None:
+    """Read the physical row and column counts from TIMED acquisition records."""
+    plate_name = store.name.removesuffix(".zarr")
+    model_dimensions = None
+    for filename in ("acquisition_config.json", "acquisition_settings.json"):
+        config = _optional_store_json(store, filename)
+        if config.get("plate_name", plate_name) != plate_name:
+            continue
+        plate_type = config.get("wellplate_type")
+        plate_type = plate_type if isinstance(plate_type, dict) else {}
+        rows = plate_type.get("Num_wells_y")
+        columns = plate_type.get("Num_wells_x")
+        if (
+            type(rows) is int
+            and type(columns) is int
+            and 0 < rows <= MAX_GENERIC_PLATE_AXIS
+            and 0 < columns <= MAX_GENERIC_PLATE_AXIS
+            and rows * columns <= MAX_GENERIC_PLATE_CELLS
+        ):
+            return rows, columns
+        # Older acquisitions can record just the model in the store.
+        model = plate_type.get("Model_name", config.get("wellplate_model"))
+        if isinstance(model, str) and model in _TIMED_384_WELL_MODELS:
+            model_dimensions = (16, 24)
+    return model_dimensions
+
+
 def _collection_plate_summary(store: Path) -> PlateSummary:
     fields = _collection_fields(store)
     if not fields:
@@ -772,12 +804,22 @@ def _collection_plate_summary(store: Path) -> PlateSummary:
         wells.append(WellSummary(row=row, column=str(int(column)), path=f"{row}{column}"))
     rows = list(dict.fromkeys(well.row for well in wells))
     columns = sorted({well.column for well in wells}, key=lambda value: int(value))
+    physical_layout = None
+    dimensions = _timed_plate_dimensions(store)
+    if dimensions is not None:
+        row_count, column_count = dimensions
+        plate_rows = [plate_row_name(number) for number in range(1, row_count + 1)]
+        plate_columns = [str(number) for number in range(1, column_count + 1)]
+        if set(rows).issubset(plate_rows) and set(columns).issubset(plate_columns):
+            rows, columns = plate_rows, plate_columns
+            physical_layout = True
     first_field = fields[0][3]
     return PlateSummary(
         name=store.name,
         path="",
         rows=rows,
         columns=columns,
+        physical_layout=physical_layout,
         acquisitions=[],
         wells=wells,
         first_image=_bare_image_summary(first_field, _timed_field_metadata(first_field)),

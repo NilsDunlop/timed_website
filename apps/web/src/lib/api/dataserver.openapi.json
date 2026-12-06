@@ -1646,6 +1646,20 @@
       "PlateMetadataResponse": {
         "additionalProperties": false,
         "properties": {
+          "annotation_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WellAnnotationField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotation Fields"
+          },
           "available": {
             "title": "Available",
             "type": "boolean"
@@ -1742,6 +1756,18 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "physical_layout": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the TIMED plate axes describe its verified physical layout.",
+            "title": "Physical Layout"
           },
           "rows": {
             "items": {
@@ -2615,6 +2641,69 @@
         ],
         "type": "string"
       },
+      "WellAnnotationField": {
+        "additionalProperties": false,
+        "properties": {
+          "common_value": {
+            "$ref": "#/components/schemas/WellAnnotationValue"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "categorical",
+              "number",
+              "boolean",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "kind"
+        ],
+        "title": "WellAnnotationField",
+        "type": "object"
+      },
+      "WellAnnotationValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "WellBlockResponse": {
         "additionalProperties": false,
         "properties": {
@@ -2820,6 +2909,20 @@
       "WellMetadataSummary": {
         "additionalProperties": false,
         "properties": {
+          "annotations": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/WellAnnotationValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotations"
+          },
           "cell_line": {
             "anyOf": [
               {

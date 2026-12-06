@@ -50,6 +50,11 @@ SCHEMA = pa.schema(
             "target",
             "pathway",
             "mechanism_of_action",
+            "source_file",
+            "imaging_duration",
+            "chembl_id",
+            "mce_product_name",
+            "unrecognized_column",
         )
     ]
     + [
@@ -58,6 +63,10 @@ SCHEMA = pa.schema(
         ("dose_uM", pa.float64()),
         ("target_compound_concentration_uM", pa.float64()),
         ("is_control", pa.bool_()),
+        ("surechembl_id", pa.float64()),
+        ("dmso_pct", pa.float64()),
+        ("therapeutic_flag", pa.bool_()),
+        ("withdrawn_flag", pa.bool_()),
     ]
 )
 
@@ -215,6 +224,7 @@ def test_opera_metadata_joins_exact_well_keys_and_reports_coverage(opera_setup: 
     assert treatment["is_control"] is False
     assert treatment["seeding_density_cells_per_well"] == 2000
     assert {"label": "Source concentration (µM)", "value": "0.0833333"} in treatment["details"]
+    assert treatment["annotations"]["target_compound_concentration_uM"] == 0.0833333
     assert treatment["moa"] == "TUB"
     assert treatment["target"] == "Tubulin"
     assert treatment["pathway"] == "Microtubules"
@@ -246,6 +256,63 @@ def test_opera_metadata_joins_exact_well_keys_and_reports_coverage(opera_setup: 
         fields = _get(client, f"{urls[plate]}/wells/{well}")
         assert [field["path"] for field in fields["fields"]] == paths
     assert client.get(f"{urls[U2OS]}/wells/C13").status_code == 404
+
+
+def test_opera_metadata_preserves_typed_secondary_values(opera_setup: OperaSetup) -> None:
+    client, parquet, urls = opera_setup
+    _write_annotations(
+        parquet,
+        {
+            **OVCAR_C13,
+            "source_file": r"C:\private\OVCAR.csv",
+            "imaging_duration": "48 hours",
+            "dmso_pct": 0.0,
+            "surechembl_id": 483320.0,
+            "chembl_id": "CHEMBL63440",
+            "therapeutic_flag": False,
+            "withdrawn_flag": False,
+            "mce_product_name": "  ",
+            "unrecognized_column": "Never exposed",
+        },
+        {
+            **OVCAR_C13,
+            "well": "C14",
+            "source_file": "/other/private/OVCAR.csv",
+            "imaging_duration": "48 hours",
+            "dmso_pct": 0.03333,
+            "therapeutic_flag": False,
+        },
+        {**U2OS_C13, "source_file": "U2OS.csv", "chembl_id": "OTHER_PLATE_ONLY"},
+    )
+
+    metadata = _get(client, f"{urls[OVCAR]}/metadata")
+    fields = {field["key"]: field for field in metadata["annotation_fields"]}
+    wells = {well["well"]: well["annotations"] for well in metadata["wells"]}
+    assert fields["source_file"]["common_value"] == "OVCAR.csv"
+    assert fields["therapeutic_flag"]["common_value"] is False
+    assert fields["imaging_duration"] == {
+        "key": "imaging_duration",
+        "label": "Imaging duration",
+        "kind": "number",
+        "unit": "h",
+        "common_value": 48,
+    }
+    assert fields["withdrawn_flag"]["kind"] == "boolean"
+    assert fields["dmso_pct"]["unit"] == "%"
+    assert fields["surechembl_id"]["kind"] == "text"
+    assert "mce_product_name" not in fields
+    assert "unrecognized_column" not in fields
+    assert wells == {
+        "C13": {
+            "dmso_pct": 0.0,
+            "surechembl_id": "483320",
+            "chembl_id": "CHEMBL63440",
+            "withdrawn_flag": False,
+        },
+        "C14": {"dmso_pct": 0.03333},
+    }
+    assert wells["C13"]["withdrawn_flag"] is False
+    assert isinstance(wells["C13"]["dmso_pct"], (int, float))
 
 
 def test_duplicate_opera_annotations_name_the_key_and_leave_images_available(
