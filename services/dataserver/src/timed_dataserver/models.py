@@ -291,6 +291,7 @@ class ChannelSummary(ApiModel):
     color: str | None = None
     window: WindowSummary | None = None
     active: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    display_order: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ResolutionLevel(ApiModel):
@@ -309,6 +310,7 @@ class ImageSummary(ApiModel):
     axes: list[AxisSummary]
     levels: list[ResolutionLevel]
     channels: list[ChannelSummary]
+    auto_contrast: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     grayscale_available: bool = Field(
         default=False,
         exclude_if=lambda value: not value,

@@ -20,8 +20,10 @@ import { qcRequestFromQuery, type QcViewerRequest } from "../lib/qc/qcViewerSess
 import { writeQcViewerLink } from "../lib/qc/qcViewerLink";
 import {
   axisSize,
+  channelControlOrder,
   channelStates,
   contrastStep,
+  selectedOperaImage,
   selectionFor,
   type ChannelState,
 } from "../lib/viewerChannels";
@@ -465,25 +467,6 @@ export default function ImageViewer() {
             metadata: details.metadata,
           };
         });
-        const expectedChannelLabels = configuredSources[0]
-          ? imageChannelLabels(configuredSources[0].image)
-          : undefined;
-        if (
-          expectedChannelLabels &&
-          configuredSources
-            .slice(1)
-            .some((source) =>
-              !channelLabelsMatch(
-                expectedChannelLabels,
-                imageChannelLabels(source.image),
-              ),
-            )
-        ) {
-          throw new Error(
-            "The selected fields have different channels and cannot be compared.",
-          );
-        }
-
         async function loadSource(source: {
           datasetId: string;
           path: string;
@@ -509,14 +492,30 @@ export default function ImageViewer() {
           levels: configuredSources[0].image.levels.length,
         });
         const loadedImages = await Promise.all(configuredSources.map(loadSource));
-        for (const [index, loadedImage] of loadedImages.entries()) {
-          const sourceSpec = configuredSources[index];
+        const loadedSources = configuredSources.map((source, index) => {
+          const loaded = loadedImages[index];
+          return {
+            ...source,
+            image: selectedOperaImage(source.image, loaded.metadata.omero?.channels),
+            loader: loaded.data,
+            readyKey: source.datasetId + "\u0000" + source.path,
+          };
+        });
+        const primarySpec = loadedSources[0];
+        if (!primarySpec) throw new Error("The viewer has no image source.");
+        const expectedChannelLabels = imageChannelLabels(primarySpec.image);
+        if (loadedSources.slice(1).some((source) =>
+          !channelLabelsMatch(expectedChannelLabels, imageChannelLabels(source.image))
+        )) {
+          throw new Error("The selected fields have different channels and cannot be compared.");
+        }
+        for (const sourceSpec of loadedSources) {
           cacheImageLoader(
-            loadedImage.data as unknown as CacheableImageSource[],
+            sourceSpec.loader as unknown as CacheableImageSource[],
             sourceSpec.datasetId + "/" + sourceSpec.path,
             viewerPixelCache,
           );
-          for (const source of loadedImage.data) {
+          for (const source of sourceSpec.loader) {
             source.onTileError = (reason: Error) => {
               viewerDebug("viv:tile-error", {
                 datasetId: sourceSpec.datasetId,
@@ -534,18 +533,13 @@ export default function ImageViewer() {
             };
           }
         }
-        const primaryLoaded = loadedImages[0];
-        const primarySpec = configuredSources[0];
-        if (!primaryLoaded || !primarySpec) {
-          throw new Error("The viewer has no image source.");
-        }
         let initialChannels = await channelStates(
-          primaryLoaded.data,
+          primarySpec.loader,
           primarySpec.image,
         );
-        const commonChannelCount = loadedImages.reduce(
-          (count, loadedImage) => {
-            const loadedSource = loadedImage.data.at(-1);
+        const commonChannelCount = loadedSources.reduce(
+          (count, viewerSource) => {
+            const loadedSource = viewerSource.loader.at(-1);
             return loadedSource
               ? Math.min(count, axisSize(loadedSource, "c"))
               : 0;
@@ -645,18 +639,13 @@ export default function ImageViewer() {
           }
         }
         if (!active) return;
-        const loadedSources = configuredSources.map((source, index) => ({
-          ...source,
-          loader: loadedImages[index].data,
-          readyKey: source.datasetId + "\u0000" + source.path,
-        }));
         viewerDebug("viewer:loader-ready", {
           sources: loadedSources.map((source) => ({
             datasetId: source.datasetId,
             path: source.path,
           })),
           channels: initialChannels.length,
-          resolutions: primaryLoaded.data.length,
+          resolutions: primarySpec.loader.length,
           sourceCount: loadedSources.length,
         });
         frameReadiness.current.clear();
@@ -1433,7 +1422,7 @@ export default function ImageViewer() {
   const channelControlIndexes =
     displayMode === "grayscale" && grayscaleChannelIndex != null
       ? [grayscaleChannelIndex]
-      : channels.map((_channel, index) => index);
+      : channelControlOrder(channels);
   const backHref = useMemo(() => {
     return viewerReturnHref(window.location.search);
   }, []);

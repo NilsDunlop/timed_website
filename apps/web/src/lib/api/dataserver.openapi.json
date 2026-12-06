@@ -345,6 +345,17 @@
             ],
             "title": "Color"
           },
+          "display_order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Order"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -794,6 +805,17 @@
       "ImageSummary": {
         "additionalProperties": false,
         "properties": {
+          "auto_contrast": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Contrast"
+          },
           "axes": {
             "items": {
               "$ref": "#/components/schemas/AxisSummary"

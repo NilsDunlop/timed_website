@@ -30,7 +30,7 @@ CHUNKS = (1, 1, 32, 32)
 
 
 def _write_opera_plate(
-    path: Path, wells: dict[str, tuple[int, ...]], pixels: np.ndarray
+    path: Path, wells: dict[str, tuple[int, ...]], pixels: np.ndarray, harmony_ids: list[int]
 ) -> None:
     path.mkdir()
     config = {
@@ -64,11 +64,25 @@ def _write_opera_plate(
                         "source": "opera",
                         "channels_nm": OPERA_CHANNEL_CODES,
                         "channel_names": OPERA_CHANNEL_NAMES,
+                        "harmony_channel_ids": harmony_ids,
                         "px_size_um": 0.5933762649494021,
                     }
                 },
             )
             array[:] = pixels + 100 * site
+
+
+def _opera_pixels() -> np.ndarray:
+    # Each stored plane has a different dim, cell-sized structure against its local background.
+    centres = ((16, 16), (48, 16), (32, 32), (16, 48), (48, 48))
+    y, x = np.indices((64, 64))
+    pixels = np.empty((2, len(centres), 64, 64), dtype=np.uint16)
+    for channel, (cx, cy) in enumerate(centres):
+        background = 180 + 30 * channel
+        for frame in range(2):
+            cell = (x - cx - 2 * frame) ** 2 + (y - cy) ** 2 <= 8**2
+            pixels[frame, channel] = background + 5 * frame + cell * (270 + 15 * channel)
+    return pixels
 
 
 def _write_native_plate(path: Path, pixels: np.ndarray) -> None:
@@ -132,17 +146,21 @@ def _write_native_plate(path: Path, pixels: np.ndarray) -> None:
 def write_fixture_site_stores(root: Path, metadata: Path) -> None:
     """Write Opera fixtures with sparse sites and wells with differing coverage."""
     root.mkdir()
-    pixels = np.arange(2 * 5 * 64 * 64, dtype=np.uint16).reshape(2, 5, 64, 64) % 4096
+    opera_pixels = _opera_pixels()
+    native_pixels = np.arange(2 * 5 * 64 * 64, dtype=np.uint16).reshape(2, 5, 64, 64) % 4096
     ovcar = "KURA_OVCAR_48h_JUMP_CPDs"
     u2os = "KURA_U2OS_48h_JUMP_CPDs"
     all_sites = (1, 2, 3, 4, 5)
-    _write_opera_plate(root / f"{ovcar}.zarr", {"C13": all_sites, "C14": all_sites}, pixels)
+    _write_opera_plate(
+        root / f"{ovcar}.zarr", {"C13": all_sites, "C14": all_sites}, opera_pixels, [4, 2, 3, 5, 1]
+    )
     _write_opera_plate(
         root / f"{u2os}.zarr",
         {"C14": all_sites, "C15": (1, 3, 4, 5), "C16": (1, 2)},
-        pixels,
+        opera_pixels,
+        [3, 5, 2, 4, 1],
     )
-    _write_native_plate(root / "native-sites.zarr", pixels)
+    _write_native_plate(root / "native-sites.zarr", native_pixels)
     pq.write_table(
         pa.table(
             {

@@ -43,6 +43,12 @@ _OPERA_STAGE_FRAME = (
 _TIMED_384_WELL_MODELS = frozenset(
     {"384 PerkinElmer CellCarrier Ultra", "ViewPlate 384-well", "PhenoPlate 384-well"}
 )
+_OPERA_CHANNEL_PRESET = {
+    channel["name"]: (order, channel["color"], channel["active"])
+    for order, channel in enumerate(
+        json.loads(Path(__file__).with_name("opera_live_dyes.json").read_text(encoding="utf-8"))
+    )
+}
 
 type CollectionField = tuple[str, str, int, Path]
 
@@ -560,25 +566,68 @@ def _opera_calibration(
     return names, float(pixel_size)
 
 
+def _opera_window(source_channel: Any, name: str) -> WindowSummary | None:
+    """Use a source OMERO window only when it describes the matching uint16 plane."""
+    if not isinstance(source_channel, dict) or source_channel.get("label", name) != name:
+        return None
+    window = source_channel.get("window")
+    if not isinstance(window, dict):
+        return None
+    minimum, maximum = window.get("min", 0), window.get("max", 65535)
+    start, end = window.get("start"), window.get("end")
+    if (
+        not all(
+            type(value) in (int, float) and 0 <= value <= 65535
+            for value in (minimum, maximum, start, end)
+        )
+        or not minimum <= start < end <= maximum
+    ):
+        return None
+    return WindowSummary(min=minimum, max=maximum, start=start, end=end)
+
+
+def _opera_channels(attributes: dict[str, Any], names: list[str]) -> list[ChannelSummary]:
+    omero = _normal_attributes(attributes).get("omero")
+    recorded = omero.get("channels") if isinstance(omero, dict) else None
+    if not isinstance(recorded, list) or len(recorded) != len(names):
+        recorded = [None] * len(names)
+
+    channels = []
+    for name, source_channel in zip(names, recorded, strict=True):
+        order, color, active = _OPERA_CHANNEL_PRESET.get(name.strip(), (None, None, None))
+        channels.append(
+            ChannelSummary(
+                name=name,
+                color=color,
+                active=active,
+                display_order=order,
+                window=_opera_window(source_channel, name),
+            )
+        )
+    return channels
+
+
 def _bare_image_summary(field: Path, metadata: dict[str, Any]) -> ImageSummary:
-    timed = metadata["attributes"]["timed"]
+    attributes = metadata["attributes"]
+    timed = attributes["timed"]
     shape = metadata["shape"]
-    if timed.get("source") == "opera":
+    opera = timed.get("source") == "opera"
+    if opera:
         channel_names, pixel_size = _opera_calibration(timed, shape[1], field)
+        channels = _opera_channels(attributes, channel_names)
     else:
-        channel_names = [f"{wavelength} nm" for wavelength in timed["channels_nm"]]
         pixel_size = PIXEL_SIZE_MICROMETERS
+        colors = ("0000FF", "00FF00", "FF0000")
+        channels = [
+            ChannelSummary(
+                name=f"{wavelength} nm",
+                color=colors[index % len(colors)],
+                window=WindowSummary(min=0, max=65535, start=100, end=65535),
+            )
+            for index, wavelength in enumerate(timed["channels_nm"])
+        ]
 
     chunks, shard_shape = _sharding_shape(metadata)
-    colors = ("0000FF", "00FF00", "FF0000")
-    channels = [
-        ChannelSummary(
-            name=name,
-            color=colors[index % len(colors)],
-            window=WindowSummary(min=0, max=65535, start=100, end=65535),
-        )
-        for index, name in enumerate(channel_names)
-    ]
     transformations = [
         {
             "type": "scale",
@@ -610,6 +659,7 @@ def _bare_image_summary(field: Path, metadata: dict[str, Any]) -> ImageSummary:
             )
         ],
         channels=channels,
+        auto_contrast=True if opera else None,
         ome_zarr_version="0.5",
         zarr_format=3,
     )
@@ -876,12 +926,7 @@ def collection_resource(store: Path, relative: str) -> VirtualResource | None:
                         "channels": [
                             {
                                 "label": channel.name,
-                                "color": channel.color,
-                                "window": (
-                                    channel.window.model_dump(exclude_none=True)
-                                    if channel.window
-                                    else None
-                                ),
+                                **channel.model_dump(exclude={"name"}, exclude_none=True),
                             }
                             for channel in image.channels
                         ]

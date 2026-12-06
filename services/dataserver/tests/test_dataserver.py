@@ -49,6 +49,13 @@ OPERA_CHANNEL_NAMES = [
 ]
 OPERA_CHANNEL_CODES = [488522, 488706, 561599, 640706, 740000]
 OPERA_PIXEL_SIZE = 0.5933762649494021
+OPERA_DISPLAY = [
+    {"color": "3EFF00", "active": True, "display_order": 0},
+    {"color": "D64545", "active": True, "display_order": 3},
+    {"color": "FFC100", "active": True, "display_order": 1},
+    {"color": "D64545", "active": True, "display_order": 4},
+    {"color": "FFFFFF", "active": False, "display_order": 2},
+]
 
 
 @pytest.fixture(scope="module")
@@ -628,20 +635,26 @@ def test_opera_collection_labels_scale_and_stored_pixels(
         assert summary.status_code == 200, summary.text
         image = summary.json()["first_image"]
         assert image["path"] == first.name
-        assert {
-            "labels": [channel["name"] for channel in image["channels"]],
-            "scale": image["levels"][0]["coordinate_transformations"][0]["scale"],
-        } == {
-            "labels": OPERA_CHANNEL_NAMES,
-            "scale": [1.0, 1.0, OPERA_PIXEL_SIZE, OPERA_PIXEL_SIZE],
-        }
+        assert image["auto_contrast"] is True
+        assert image["channels"] == [
+            {"name": name, "window": None, **display}
+            for name, display in zip(OPERA_CHANNEL_NAMES, OPERA_DISPLAY, strict=True)
+        ]
+        assert image["levels"][0]["coordinate_transformations"][0]["scale"] == [
+            1.0,
+            1.0,
+            OPERA_PIXEL_SIZE,
+            OPERA_PIXEL_SIZE,
+        ]
 
         for field, pixel_size in ((first, OPERA_PIXEL_SIZE), (second, second_pixel_size)):
             group = client.get(f"/zarr/{dataset_id}/{field.name}/zarr.json", headers=AUTH)
             assert group.status_code == 200, group.text
             ome = group.json()["attributes"]["ome"]
-            labels = [channel["label"] for channel in ome["omero"]["channels"]]
-            assert labels == OPERA_CHANNEL_NAMES
+            assert ome["omero"]["channels"] == [
+                {"label": name, **display}
+                for name, display in zip(OPERA_CHANNEL_NAMES, OPERA_DISPLAY, strict=True)
+            ]
             assert ome["multiscales"][0]["datasets"] == [
                 {
                     "path": "s0",
@@ -675,6 +688,51 @@ def test_opera_collection_labels_scale_and_stored_pixels(
     assert served.dtype == np.dtype("uint16")
     crop = (1, slice(None), slice(3, 6), slice(4, 9))
     np.testing.assert_array_equal(served[crop], expected[crop])
+
+
+def test_opera_display_preset_follows_field_names_and_keeps_valid_saved_window(
+    tmp_path: Path,
+) -> None:
+    plate = tmp_path / "opera.zarr"
+    field = plate / "C04_s1.zarr"
+    _write_opera_field(field, site=1, harmony_ids=[4, 2, 3, 5, 1])
+    path = field / "zarr.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    attributes = metadata["attributes"]
+    stored_names = [OPERA_CHANNEL_NAMES[index] for index in (4, 0, 2, 1, 3)]
+    attributes["timed"]["channel_names"] = stored_names
+    window = {"min": 0, "max": 65535, "start": 140, "end": 500}
+    attributes["ome"] = {
+        "omero": {
+            "channels": [
+                {"label": stored_names[0], "window": window},
+                {"label": stored_names[0], "window": window},
+                {"label": stored_names[2], "window": {**window, "start": 501}},
+                {"label": stored_names[3], "window": {**window, "end": 65536}},
+                {"label": stored_names[4], "window": {**window, "end": "500"}},
+            ]
+        }
+    }
+    write_json(path, metadata)
+    settings = ServerSettings(
+        data_roots=(tmp_path,), state_dir=tmp_path / "state", environment="local"
+    )
+    with TestClient(create_app(settings, TOKEN)) as client:
+        dataset_id = _link(client, plate)["id"]
+        summary = client.get(f"/api/datasets/{dataset_id}/summary", headers=AUTH)
+        assert summary.status_code == 200, summary.text
+        channels = summary.json()["first_image"]["channels"]
+        group = client.get(f"/zarr/{dataset_id}/{field.name}/zarr.json", headers=AUTH)
+        assert group.status_code == 200, group.text
+        facade_channels = group.json()["attributes"]["ome"]["omero"]["channels"]
+
+    assert [channel["name"] for channel in channels] == stored_names
+    assert [channel["display_order"] for channel in channels] == [2, 0, 1, 3, 4]
+    assert [channel["active"] for channel in channels] == [False, True, True, True, True]
+    expected_windows = [window, None, None, None, None]
+    assert [channel["window"] for channel in channels] == expected_windows
+    assert [channel["label"] for channel in facade_channels] == stored_names
+    assert [channel.get("window") for channel in facade_channels] == expected_windows
 
 
 @pytest.mark.parametrize(
@@ -742,13 +800,13 @@ def test_timed_facade_declares_the_legacy_window_end(
             headers=AUTH,
         ).json()
 
-    assert [
-        channel["window"]["end"] for channel in summary["first_image"]["channels"]
-    ] == [65_535.0] * 3
-    assert [
-        channel["window"]["end"]
-        for channel in group["attributes"]["ome"]["omero"]["channels"]
-    ] == [65_535.0] * 3
+    image = summary["first_image"]
+    assert "auto_contrast" not in image
+    for channels in (image["channels"], group["attributes"]["ome"]["omero"]["channels"]):
+        assert [channel["window"]["end"] for channel in channels] == [65_535.0] * 3
+        assert all(
+            "display_order" not in channel and "active" not in channel for channel in channels
+        )
 
 
 @pytest.mark.asyncio

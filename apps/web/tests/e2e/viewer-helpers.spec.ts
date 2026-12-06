@@ -2,7 +2,12 @@ import { getChannelStats } from "@hms-dbmi/viv";
 import { expect, test } from "@playwright/test";
 
 import type { PlateMetadata } from "../../src/lib/plateMetadata";
-import { channelStates, contrastStep } from "../../src/lib/viewerChannels";
+import {
+  channelControlOrder,
+  channelStates,
+  contrastStep,
+  selectedOperaImage,
+} from "../../src/lib/viewerChannels";
 import { viewerSourceIdentity } from "../../src/lib/viewerSourceIdentity";
 import type {
   ImageSummary,
@@ -20,6 +25,7 @@ function fakeLoader(
   const source = {
     labels: ["t", "c", "y", "x"],
     shape,
+    dtype: "Uint16",
     getRaster: (request: RasterRequest) => {
       requests.push(request);
       return getRaster(request);
@@ -116,6 +122,64 @@ test("channelStates falls back to the declared range when pixels cannot be read"
 
 test("channelStates returns no channels for an empty loader", async () => {
   expect(await channelStates([], image([{ name: "DNA" }]))).toEqual([]);
+});
+
+test("Opera auto contrast uses both Viv limits and preserves the cached pixels", async () => {
+  const pixels = Uint16Array.from({ length: 64 * 64 }, (_value, index) => 100 + index % 151);
+  pixels[1024] = 65535;
+  const original = pixels.slice();
+  const { loader, requests } = fakeLoader([2, 1, 64, 64], async () => ({ data: pixels }));
+  const states = await channelStates(loader, { ...image([{ name: "Alexa 488" }]), auto_contrast: true });
+
+  expect(requests).toEqual([{ selection: { t: 0, c: 0 } }]);
+  expect(states[0].contrast).toEqual(getChannelStats(original.slice()).contrastLimits);
+  expect(states[0].contrast[1]).toBeLessThan(400);
+  expect(pixels).toEqual(original);
+});
+
+test("Opera auto contrast keeps valid uint16 controls for zero, constant, and unreadable planes", async () => {
+  const { loader } = fakeLoader([2, 3, 64, 64], async ({ selection }) => {
+    if (selection.c === 2) throw new Error("Unavailable sample");
+    return { data: new Uint16Array(64 * 64).fill(selection.c === 0 ? 0 : 140) };
+  });
+  const states = await channelStates(loader, { ...image([]), auto_contrast: true });
+  expect(states.map(({ contrast }) => contrast)).toEqual([[0, 65535], [0, 65535], [0, 65535]]);
+  expect(states.map(({ domain }) => domain)).toEqual([[0, 65535], [0, 65535], [0, 65535]]);
+});
+
+test("Opera field windows and control order leave the stored channel indexes intact", async () => {
+  const { loader, requests } = fakeLoader([2, 3, 64, 64], async () => ({ data: new Uint16Array(4096) }));
+  const summary = { ...image([{ name: "First field channel" }]), auto_contrast: true };
+  const selected = selectedOperaImage(summary, [
+    { label: "ChromaLIVE 488/650-760", color: "D64545", display_order: 3 },
+    { label: "Brightfield", color: "FFFFFF", active: false, display_order: 2 },
+    { label: "ChromaLIVE 640-650-760", color: "D64545", display_order: 4, window: { start: 112, end: 625 } },
+  ]);
+  const states = await channelStates(loader, selected);
+  expect(channelControlOrder(states)).toEqual([1, 0, 2]);
+  expect(states.map(({ name }) => name)).toEqual(["ChromaLIVE 488/650-760", "Brightfield", "ChromaLIVE 640-650-760"]);
+  expect(states.map(({ visible, color }) => ({ visible, color }))).toEqual([
+    { visible: true, color: [214, 69, 69] },
+    { visible: false, color: [255, 255, 255] },
+    { visible: true, color: [214, 69, 69] },
+  ]);
+  expect(states[2].contrast).toEqual([112, 625]);
+  expect(requests).toEqual([{ selection: { t: 0, c: 0 } }, { selection: { t: 0, c: 1 } }]);
+});
+
+test("Opera contrast uses one central tile for a large coarsest level", async () => {
+  const { loader, requests } = fakeLoader([2, 1, 6000, 5000], async () => ({ data: new Uint16Array(4096) }));
+  const tileRequests: Array<RasterRequest & { x: number; y: number }> = [];
+  Object.assign(loader[0], {
+    tileSize: 512,
+    getTile(request: RasterRequest & { x: number; y: number }) {
+      tileRequests.push(request);
+      return Promise.resolve({ data: new Uint16Array(4096) });
+    },
+  });
+  await channelStates(loader, { ...image([{ name: "Alexa 488" }]), auto_contrast: true });
+  expect(requests).toEqual([]);
+  expect(tileRequests).toEqual([{ selection: { t: 0, c: 0 }, x: 4, y: 5 }]);
 });
 
 test("contrastStep puts every whole window value of integer data on the slider", () => {

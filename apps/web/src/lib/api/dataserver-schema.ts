@@ -570,6 +570,8 @@ export interface components {
             active?: boolean | null;
             /** Color */
             color?: string | null;
+            /** Display Order */
+            display_order?: number | null;
             /** Name */
             name: string;
             window?: components["schemas"]["WindowSummary"] | null;
@@ -705,6 +707,8 @@ export interface components {
         };
         /** ImageSummary */
         ImageSummary: {
+            /** Auto Contrast */
+            auto_contrast?: boolean | null;
             /** Axes */
             axes: components["schemas"]["AxisSummary"][];
             /** Channels */
