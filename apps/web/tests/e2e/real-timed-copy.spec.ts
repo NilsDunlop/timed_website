@@ -24,8 +24,10 @@ test("opens the read-only Berzelius-layout TIMED copy", async ({
   const plateEntry = page.locator(".file-list li").filter({
     has: page.getByText("PB100140_P2.1", { exact: true }),
   });
-  await expect(plateEntry).toContainText("OME-Zarr plate", { timeout: 60_000 });
-  await plateEntry.getByRole("button", { name: "Open", exact: true }).click();
+  const openPlate = plateEntry.getByRole("button", { name: "Open", exact: true });
+  await expect(openPlate).toBeVisible({ timeout: 60_000 });
+  await expect(plateEntry).not.toContainText("OME-Zarr");
+  await openPlate.click();
   await expect(
     page.getByRole("heading", {
       level: 2,
@@ -33,6 +35,13 @@ test("opens the read-only Berzelius-layout TIMED copy", async ({
       exact: true,
     }),
   ).toBeVisible({ timeout: 60_000 });
+  const openedPlate = page.getByRole("region", { name: "Opened plates" })
+    .getByRole("button", { name: "PB100140_P2.1", exact: true }).locator("..");
+  await expect(openedPlate.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+  await expect(openedPlate).not.toContainText("OME-Zarr");
+  const summary = page.locator(".summary-panel > .status-grid");
+  await expect(summary).toContainText("Format");
+  await expect(summary).toContainText("OME-Zarr 0.5 · Zarr v3");
 
   const metadata = page.getByTestId("plate-metadata");
   await expect(metadata).toBeVisible();

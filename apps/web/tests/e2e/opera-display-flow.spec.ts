@@ -137,5 +137,8 @@ test("Opera opens with painted fluorescence and routes each display control to i
     if (name !== "Brightfield") await checkbox(name).check();
   }
   await expectComposite();
+  const viewerAnnotations = page.getByTestId("plate-metadata").last();
+  await viewerAnnotations.getByText("Additional annotations", { exact: true }).click();
+  await expect(viewerAnnotations.getByText("CHEMBL1", { exact: true })).toBeVisible();
   await disconnect(page);
 });

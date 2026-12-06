@@ -355,6 +355,7 @@ export default function DataBrowser() {
 
   const activeCollection =
     collections.find((collection) => collection.id === activeCollectionId) ?? null;
+  const isTimedCollection = activeCollection?.id === "timed";
   const currentPath = breadcrumbs.at(-1)?.path ?? null;
 
   const loadListing = useCallback(async (path: string | null) => {
@@ -1247,18 +1248,20 @@ export default function DataBrowser() {
                     ? collectionEntryName(entry.name)
                     : entry.name}
                 </strong>
-                <span className="entry-kind">
-                  {activeCollection && entry.detail
-                    ? entry.detail
-                    : entry.ome_zarr
-                    ? "OME-Zarr " +
-                      entry.ome_zarr.kind +
-                      " · " +
-                      entry.ome_zarr.version +
-                      " · Zarr v" +
-                      String(entry.ome_zarr.zarr_format)
-                    : entry.kind}
-                </span>
+                {(!isTimedCollection || entry.ome_zarr?.kind !== "plate") && (
+                  <span className="entry-kind">
+                    {activeCollection && entry.detail
+                      ? entry.detail
+                      : entry.ome_zarr
+                      ? "OME-Zarr " +
+                        entry.ome_zarr.kind +
+                        " · " +
+                        entry.ome_zarr.version +
+                        " · Zarr v" +
+                        String(entry.ome_zarr.zarr_format)
+                      : entry.kind}
+                  </span>
+                )}
               </div>
               {entry.ome_zarr &&
               (entry.ome_zarr.kind === "plate" ||
@@ -1315,9 +1318,11 @@ export default function DataBrowser() {
                     ? collectionEntryName(dataset.name)
                     : dataset.name}
                 </button>
-                <span className="entry-kind">
-                  {dataset.ome_zarr.kind} · OME-Zarr {dataset.ome_zarr.version}
-                </span>
+                {(!isTimedCollection || dataset.ome_zarr.kind !== "plate") && (
+                  <span className="entry-kind">
+                    {dataset.ome_zarr.kind} · OME-Zarr {dataset.ome_zarr.version}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="danger-link"

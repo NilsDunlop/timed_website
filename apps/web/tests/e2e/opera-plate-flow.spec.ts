@@ -20,6 +20,22 @@ function openedPlate(page: Page, name: string) {
     .getByRole("button", { name, exact: true });
 }
 
+function metadataValue(scope: Locator, label: string) {
+  return scope.getByRole("term").filter({ hasText: new RegExp(`^${label}$`) }).locator("..").locator("dd");
+}
+
+async function expectCuratedPlateRows(page: Page, name: string) {
+  const browse = page.getByRole("region", { name: "Browse plates", exact: true })
+    .getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+  await expect(browse.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(browse).not.toContainText(/OME-Zarr|Zarr v\d/);
+  const opened = openedPlate(page, name).locator("..");
+  await expect(opened.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+  await expect(opened).not.toContainText(/OME-Zarr|Zarr v\d/);
+  const coverage = page.locator(".summary-panel > .status-grid");
+  await expect(metadataValue(coverage, "Format")).toHaveText("OME-Zarr 0.5 · Zarr v3");
+}
+
 function card(page: Page, plate: string, address: string) {
   return page.getByTestId("well-selection").locator(".comparison-source-card")
     .filter({ hasText: plate })
@@ -159,6 +175,7 @@ for (const width of [1440, 720]) {
     const reads = watchImageReads(page);
     await openFixtureFolder(page);
     await openPlate(page, u2os);
+    await expectCuratedPlateRows(page, u2os);
 
     const coverage = page.locator(".summary-panel > .status-grid");
     await expect(coverage.locator("dt")).toHaveText(["Format", "Annotated wells", "Imaged wells", "Metadata only"]);
@@ -183,6 +200,18 @@ for (const width of [1440, 720]) {
     expect(reads).toEqual([]);
 
     await well(page, "C14").click();
+    const metadata = page.getByTestId("plate-metadata");
+    const wellFacts = metadata.locator(".well-metadata-grid");
+    const cellLine = wellFacts.getByText("U2OS", { exact: true });
+    await expect(cellLine).toBeVisible();
+    await expect(cellLine).toHaveCSS("font-weight", "400");
+    await expect(wellFacts.getByText("Dexamethasone · 0.083333 µM", { exact: true })).toBeVisible();
+    await expect(wellFacts.getByText("No MoA class", { exact: true })).toBeVisible();
+    await expect(metadataValue(wellFacts, "Well seeding density")).toHaveText("400 cells/well");
+    await expect(metadataValue(wellFacts, "Well passage")).toHaveCount(0);
+    await expect(metadata.getByText("Additional annotations", { exact: true })).toHaveCount(0);
+    await metadata.getByText("Biological annotation", { exact: true }).press("Enter");
+    await expect(metadata.getByText("Glucocorticoid receptor agonist", { exact: true })).toBeVisible();
     await chooseSite(card(page, u2os, "C14"), 5);
     const beforeInspection = reads.length;
     if (width === 720) {
@@ -275,6 +304,7 @@ for (const width of [1440, 720]) {
 
     await openData(page);
     await openPlate(page, "test_plate");
+    await expectCuratedPlateRows(page, "test_plate");
     await expectFinderLayout(page, finder, width);
     await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Synthetic cells"]);
     await expect(lines).toHaveValue("");
@@ -290,8 +320,21 @@ for (const width of [1440, 720]) {
     await expect(well(page, "A2")).toHaveClass(/well-dimmed/);
     await well(page, "A1").press("Enter");
     await expect(details).toContainText("Compound Alpha · 1.25 µM");
-    await details.getByText("Biological annotation", { exact: true }).press("Enter");
-    await expect(details.getByText("AKT", { exact: true })).toBeVisible();
+    const biology = details.locator("details").filter({ hasText: "Biological annotation" });
+    await biology.locator("summary").press("Enter");
+    for (const [label, value] of [
+      ["Treatment type", "compound"], ["MoA class", "AKT"], ["Target", "AKT1"],
+      ["Pathway", "PI3K/Akt/mTOR"], ["Mechanism of action", "AKT inhibitor"],
+    ]) {
+      await expect(metadataValue(biology, label)).toHaveText(value);
+    }
+    await expect(details.getByText("Additional annotations", { exact: true })).toHaveCount(0);
+    await expect(metadataValue(details, "Well passage")).toHaveCount(0);
+    await expect(metadataValue(details, "Well seeding density")).toHaveCount(0);
+    const experiment = details.locator("details").filter({ hasText: "Plate and experiment" });
+    await experiment.locator("summary").press("Enter");
+    await expect(metadataValue(experiment, "Plate passage")).toHaveText("1");
+    await expect(metadataValue(experiment, "Plate seeding density")).toHaveText(/1[,\s]?200 cells\/well/);
 
     await browseFixtureFolder(page);
     await openPlate(page, u2os);
@@ -340,8 +383,8 @@ for (const width of [1440, 720]) {
     await well(page, "C13").press("Enter");
     await expect(details).toContainText("Aloxistatin");
     await expect(details).toContainText("No images available");
-    await details.getByText("Additional annotations", { exact: true }).press("Enter");
-    await expect(details.getByText("CHEMBL63440", { exact: true })).toBeVisible();
+    await expect(details.getByText("Additional annotations", { exact: true })).toHaveCount(0);
+    await expect(details.getByText("CHEMBL63440", { exact: true })).toHaveCount(0);
     await expect(card(page, u2os, "C13")).toHaveCount(0);
     await clear.press("Enter");
     await expectMatches(page, allU2os);
@@ -384,7 +427,7 @@ for (const width of [1440, 720]) {
     await expectMatches(page, ["C14"]);
     await well(page, "C14").click();
     await expect(details).toContainText("0.083333 µM");
-    await expect(details).toContainText("0.0833333 µM");
+    await expect(details).not.toContainText("0.0833333 µM");
 
     await openedPlate(page, "test_plate").click();
     await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Synthetic cells"]);

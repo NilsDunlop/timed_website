@@ -70,7 +70,7 @@ test("starts a local server, renders time data, and stops it", async ({
   const browserBiologicalAnnotation = metadataPanel
     .locator("details")
     .filter({ hasText: "Biological annotation" });
-  await expect(browserBiologicalAnnotation).toContainText("MOA");
+  await expect(browserBiologicalAnnotation).toContainText("MoA class");
   await expect(browserBiologicalAnnotation).not.toHaveAttribute("open", "");
   await expect(
     metadataPanel.locator("details").filter({ hasText: "Plate and experiment" }),
