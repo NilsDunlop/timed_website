@@ -8,6 +8,7 @@ const plateLabels = new Map([[ovcar, "P1.OVCAR"], [u2os, "P1.U2OS"]]);
 const allU2os = ["B18", "C13", "C14", "C15", "C16"];
 const rows384 = Array.from("ABCDEFGHIJKLMNOP");
 const columns384 = Array.from({ length: 24 }, (_, index) => String(index + 1));
+const treatmentFilters = ["Cell line", "Compound", "MoA class", "Dose (µM)", "Control status"];
 
 function well(page: Page, address: string) {
   return page.getByRole("button", { name: `Well ${address}`, exact: true });
@@ -31,11 +32,19 @@ async function chooseSite(card: Locator, site: number) {
   await expect(trigger).toHaveText(`Site ${site}`);
 }
 
-async function openFixtureFolder(page: Page) {
+async function openData(page: Page) {
   await connect(page, "local-datasets", { dataset: "timed" });
   await page.getByRole("link", { name: "Data", exact: true }).click();
+}
+
+async function browseFixtureFolder(page: Page) {
   await page.locator(".file-list li").filter({ hasText: "site-fixtures" })
     .getByRole("button", { name: "Open folder" }).click();
+}
+
+async function openFixtureFolder(page: Page) {
+  await openData(page);
+  await browseFixtureFolder(page);
 }
 
 async function openPlate(page: Page, name: string, label = plateLabels.get(name) ?? name) {
@@ -82,6 +91,49 @@ async function horizontalPosition(cell: Locator) {
     const gridBounds = grid.getBoundingClientRect();
     return cellBounds.left >= gridBounds.left - 1 && cellBounds.right <= gridBounds.right + 1;
   });
+}
+
+async function expectFinderLayout(page: Page, finder: Locator, width: number) {
+  const control = (name: string) => finder.getByRole("combobox", { name, exact: true });
+  const controls = finder.getByRole("combobox");
+  await expect(finder.getByRole("heading", { name: "Find treatments", exact: true })).toBeVisible();
+  await expect(controls).toHaveCount(treatmentFilters.length);
+  for (const [index, name] of treatmentFilters.entries()) {
+    await expect(controls.nth(index)).toHaveAccessibleName(name);
+    await expect(control(name)).toBeVisible();
+  }
+  for (const label of ["More filters", "Image availability", "Secondary field"]) {
+    await expect(finder.getByText(label, { exact: true })).toHaveCount(0);
+  }
+
+  const boxes = await controls.evaluateAll((elements) => elements.map((element) => {
+    const { left, right, top } = element.getBoundingClientRect();
+    return { left, right, top };
+  }));
+  const panel = await finder.boundingBox();
+  if (!panel) throw new Error("Expected a visible treatment finder");
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(width + 1);
+  for (const [index, box] of boxes.entries()) {
+    expect(box.left).toBeGreaterThanOrEqual(panel.x);
+    expect(box.right).toBeLessThanOrEqual(panel.x + panel.width + 1);
+    if (index === 0) continue;
+    const previous = boxes[index - 1];
+    if (Math.abs(box.top - previous.top) <= 1) expect(box.left).toBeGreaterThan(previous.left);
+    else expect(box.top).toBeGreaterThan(previous.top);
+  }
+  if (width === 1440) {
+    expect(boxes[1].top).toBeCloseTo(boxes[0].top, 0);
+    expect(boxes[2].top).toBeCloseTo(boxes[0].top, 0);
+    expect(boxes[3].top).toBeGreaterThan(boxes[0].top);
+    expect(boxes[4].top).toBeCloseTo(boxes[3].top, 0);
+  }
+
+  await controls.first().focus();
+  for (const [index, name] of treatmentFilters.entries()) {
+    if (index > 0) await page.keyboard.press("Tab");
+    await expect(control(name)).toBeFocused();
+  }
 }
 
 for (const width of [1440, 720]) {
@@ -189,103 +241,118 @@ test("inspects the plate union with a full tray and opens the image-only well", 
   await disconnect(page);
 });
 
-test("combines exact filters and keeps zero, false and unknown separate without image reads", async ({ page }) => {
-  const reads = watchImageReads(page);
-  await openFixtureFolder(page);
-  await openPlate(page, u2os);
-  await expectMatches(page, allU2os);
-  const clear = page.getByRole("button", { name: "Clear filters", exact: true });
-  const criteria = (name: string) => page.getByLabel(name, { exact: true });
-  const select = (name: string, label: string) => criteria(name).selectOption({ label });
-  const legend = page.getByLabel("Well color legend", { exact: true });
-  const more = page.getByText("More filters", { exact: true });
-  const unreported = legend.getByText("No MoA class", { exact: true }).locator("i");
-  await expect(unreported).toHaveCSS("background-color", await well(page, "C14").evaluate(
-    (element) => getComputedStyle(element).backgroundColor,
-  ));
-  await expect(legend.getByText(/Metadata only$/)).toBeVisible();
-  await expect(well(page, "C13")).toHaveAccessibleDescription(/no images available/i);
-  await expect(well(page, "C14")).toHaveAttribute("data-has-images", "true");
-  await expect(legend.locator("i.control")).toBeVisible();
+for (const width of [1440, 720]) {
+  test(`shares five keyboard-accessible treatment filters across plates at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const reads = watchImageReads(page);
+    const finder = page.getByRole("region", { name: "Well filters", exact: true });
+    const clear = finder.getByRole("button", { name: "Clear filters", exact: true });
+    const criteria = (name: string) => finder.getByRole("combobox", { name, exact: true });
+    const select = (name: string, label: string) => criteria(name).selectOption({ label });
+    const lines = criteria("Cell line");
+    const compound = criteria("Compound");
+    const details = page.getByTestId("plate-metadata");
+    const status = finder.getByRole("status");
 
-  const compound = "Compound and dose";
-  await expect(criteria(compound)).toHaveValue("");
-  await expect(criteria("Cell line")).toBeVisible();
-  await expect(criteria("MoA class")).toBeVisible();
-  await expect(criteria("Dose (µM)")).toBeHidden();
-  await more.press("Enter");
-  await select("Dose (µM)", "0.083333");
-  await expectMatches(page, ["C13", "C14"]);
-  await more.press("Enter");
-  const clearDose = page.getByRole("button", { name: "Clear Dose 0.083333 µM filter", exact: true });
-  await expect(clearDose).toBeVisible();
-  await select(compound, "Aloxistatin · 0.083333 µM");
-  await expectMatches(page, ["C13"]);
-  await clearDose.press("Enter");
-  await expect(more).toBeFocused();
-  await expect(clearDose).toHaveCount(0);
-  await expect(criteria(compound)).toHaveValue(JSON.stringify("Aloxistatin"));
-  await expectMatches(page, ["C13"]);
-  await well(page, "C13").click();
-  await expect(page.getByTestId("plate-metadata")).toContainText("No images available");
-  await clear.click();
-  await more.press("Enter");
-  await select("Dose (µM)", "0");
-  await select("Control status", "Treated");
-  await expectMatches(page, []);
-  await select("Control status", "Not specified");
-  await expectMatches(page, ["B18"]);
-  await clear.click();
+    await openData(page);
+    await openPlate(page, "test_plate");
+    await expectFinderLayout(page, finder, width);
+    await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Synthetic cells"]);
+    await expect(lines).toHaveValue("");
+    await select("Cell line", "Synthetic cells");
+    await expect(well(page, "A1")).toHaveClass(/well-highlighted/);
+    await select("Dose (µM)", "1.25");
+    await expect(compound).toHaveValue("");
+    await expect(well(page, "A1")).toHaveClass(/well-highlighted/);
+    await expect(well(page, "A2")).toHaveClass(/well-dimmed/);
+    await expect(status).toHaveText("1 of 3 wells match · 1 with images");
+    await well(page, "A1").press("Enter");
+    await expect(details).toContainText("Compound Alpha · 1.25 µM");
+    await details.getByText("Biological annotation", { exact: true }).press("Enter");
+    await expect(details.getByText("AKT", { exact: true })).toBeVisible();
 
-  await select("MoA class", "No MoA class");
-  await expectMatches(page, ["B18", "C13", "C14"]);
-  await select("Image availability", "Metadata only");
-  await expectMatches(page, ["B18", "C13"]);
-  await more.press("Enter");
-  const clearImages = page.getByRole("button", { name: "Clear Metadata only filter", exact: true });
-  await expect(clearImages).toBeVisible();
-  await clearImages.press("Enter");
-  await expect(more).toBeFocused();
-  await expectMatches(page, ["B18", "C13", "C14"]);
-  await clear.click();
+    await browseFixtureFolder(page);
+    await openPlate(page, u2os);
+    await expectFinderLayout(page, finder, width);
+    await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Kuramochi", "U2OS"]);
+    await expect(lines).toHaveValue("");
+    await expectMatches(page, allU2os);
 
-  await more.press("Enter");
-  await expect(criteria("Secondary field").getByRole("option", { name: "Lot number" })).toHaveCount(0);
-  await select("Secondary field", "ChEMBL ID");
-  await criteria("ChEMBL ID").fill("chembl63440");
-  await expectMatches(page, ["C13"]);
-  await more.press("Enter");
-  const clearSecondary = page.getByRole("button", { name: "Clear ChEMBL ID · chembl63440 filter", exact: true });
-  await expect(clearSecondary).toBeVisible();
-  await clearSecondary.press("Enter");
-  await expect(more).toBeFocused();
-  await expectMatches(page, allU2os);
-  await more.press("Enter");
-  await select("Secondary field", "Seeding density");
-  await criteria("Seeding density (cells/well)").fill("400");
-  await expectMatches(page, ["C13", "C14", "C15"]);
-  await select("Secondary field", "Withdrawn flag");
-  await select("Withdrawn flag", "No");
-  await expectMatches(page, ["C13"]);
-  await select("Withdrawn flag", "Yes");
-  await expectMatches(page, ["C14"]);
-  await select("Withdrawn flag", "Not specified");
-  await expectMatches(page, ["B18", "C15"]);
-  expect(reads).toEqual([]);
+    const legend = page.getByLabel("Well color legend", { exact: true });
+    const unreported = legend.getByText("No MoA class", { exact: true }).locator("i");
+    await expect(unreported).toHaveCSS("background-color", await well(page, "C14").evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    ));
+    await expect(legend.getByText(/Metadata only$/)).toBeVisible();
+    await expect(well(page, "C13")).toHaveAccessibleDescription(/no images available/i);
+    await expect(well(page, "C14")).toHaveAttribute("data-has-images", "true");
+    await expect(legend.locator("i.control")).toBeVisible();
 
-  await openPlate(page, ovcar);
-  await expectMatches(page, ["C13", "C14"]);
-  await expect(legend.getByText("TUB", { exact: true })).toHaveCount(0);
-  await expect(unreported).toBeVisible();
-  await select("MoA class", "No MoA class");
-  await expectMatches(page, ["C13", "C14"]);
-  await select("Control status", "Treated");
-  await expectMatches(page, ["C14"]);
-  await well(page, "C14").click();
-  await expect(page.getByTestId("plate-metadata")).toContainText("0.083333 µM");
-  await expect(page.getByTestId("plate-metadata")).toContainText("0.0833333 µM");
-  await disconnect(page);
-});
+    const grid = page.getByRole("grid", { name: "Plate wells" });
+    if (width === 720) {
+      expect(await grid.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+      await grid.press("ArrowRight");
+      await expect.poll(() => grid.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    }
+
+    const readsBeforeFiltering = [...reads];
+    await select("Cell line", "Kuramochi");
+    await expectMatches(page, ["B18"]);
+    await select("Cell line", "U2OS");
+    await expectMatches(page, ["C13", "C14", "C15"]);
+    await clear.press("Enter");
+    await expect(lines).toBeFocused();
+    await expect(lines).toHaveValue("");
+    await expectMatches(page, allU2os);
+
+    await expect(compound).toHaveValue("");
+    await select("Dose (µM)", "0.083333");
+    await expectMatches(page, ["C13", "C14"]);
+    await expect(status).toHaveText("2 of 5 wells match · 1 with images");
+    await compound.selectOption({ label: "Aloxistatin · 0.083333 µM" });
+    await expectMatches(page, ["C13"]);
+    await well(page, "C13").press("Enter");
+    await expect(details).toContainText("Aloxistatin");
+    await expect(details).toContainText("No images available");
+    await details.getByText("Additional annotations", { exact: true }).press("Enter");
+    await expect(details.getByText("CHEMBL63440", { exact: true })).toBeVisible();
+    await expect(card(page, u2os, "C13")).toHaveCount(0);
+    await clear.press("Enter");
+    await expectMatches(page, allU2os);
+    await expect(details).toContainText("Aloxistatin");
+
+    await select("Dose (µM)", "0");
+    await select("Control status", "Treated");
+    await expectMatches(page, []);
+    await select("Control status", "Control");
+    await expectMatches(page, ["C15"]);
+    await clear.press("Enter");
+    await select("MoA class", "No MoA class");
+    await expectMatches(page, ["B18", "C13", "C14"]);
+    expect(reads).toEqual(readsBeforeFiltering);
+
+    await openPlate(page, ovcar);
+    await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Kuramochi", "OVCAR3"]);
+    await expect(criteria("MoA class")).toHaveValue("");
+    await expectMatches(page, ["C13", "C14"]);
+    await expect(legend.getByText("TUB", { exact: true })).toHaveCount(0);
+    await expect(unreported).toBeVisible();
+    await select("Cell line", "OVCAR3");
+    await expectMatches(page, ["C13"]);
+    await select("Cell line", "Kuramochi");
+    await expectMatches(page, ["C14"]);
+    await select("MoA class", "No MoA class");
+    await expectMatches(page, ["C14"]);
+    await well(page, "C14").click();
+    await expect(details).toContainText("0.083333 µM");
+    await expect(details).toContainText("0.0833333 µM");
+
+    await openedPlate(page, "test_plate").click();
+    await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Synthetic cells"]);
+    await expect(lines).toHaveValue("");
+    await disconnect(page);
+  });
+}
 
 test("ignores an older plate response when a newly selected plate finishes first", async ({ page }) => {
   await openFixtureFolder(page);

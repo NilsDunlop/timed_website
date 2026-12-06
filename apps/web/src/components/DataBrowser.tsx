@@ -41,19 +41,19 @@ import {
   type PlateMetadata,
 } from "../lib/plateMetadata";
 import {
-  EMPTY_OPERA_FILTERS,
-  hasOperaFilters,
-  operaWellMatcher,
-} from "../lib/operaWellFilters";
+  EMPTY_TREATMENT_FILTERS,
+  hasTreatmentFilters,
+  treatmentWellMatcher,
+} from "../lib/treatmentFilters";
 import { plateWellUnion, type PlateWellCoordinate } from "../lib/plateWells";
 import { viewerQueryHref, writeViewerLink } from "../lib/viewerLink";
-import OperaWellFilters from "./OperaWellFilters";
 import PlateMetadataPanel from "./PlateMetadataPanel";
 import PlateGrid, {
   plateGridKey,
   type PlateGridWell,
 } from "./PlateGrid";
 import SiteSelector from "./SiteSelector";
+import TreatmentFilters from "./TreatmentFilters";
 import WellFilterPanel from "./WellFilterPanel";
 
 type Dataset = components["schemas"]["DatasetRecord"];
@@ -345,7 +345,7 @@ export default function DataBrowser() {
   const [compoundFilter, setCompoundFilter] = useState("");
   const [moaFilter, setMoaFilter] = useState("");
   const [wellKind, setWellKind] = useState<"all" | "treatment" | "control">("all");
-  const [operaFilters, setOperaFilters] = useState(EMPTY_OPERA_FILTERS);
+  const [treatmentFilters, setTreatmentFilters] = useState(EMPTY_TREATMENT_FILTERS);
   const [entryFilter, setEntryFilter] = useState("");
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState("");
@@ -989,11 +989,15 @@ export default function DataBrowser() {
   const focusedWellPath = focusedCoordinate?.address;
   const focusedWellMetadata = focusedCoordinate?.annotation;
   const opera = hasOperaAnnotations(metadata);
+  const useTreatmentFinder = metadata?.available && (opera || !metadata.labels);
   const hasUnreportedMoa = opera && (metadata?.wells ?? []).some(
     (well) => well.is_control === false && !well.moa?.trim(),
   );
 
-  const compoundOptions = useMemo(() => compoundDoseChoices(metadata?.wells ?? []), [metadata]);
+  const compoundOptions = useMemo(
+    () => metadata?.labels && !opera ? compoundDoseChoices(metadata.wells ?? []) : [],
+    [metadata, opera],
+  );
 
   const moaOptions = useMemo(
     () =>
@@ -1019,17 +1023,17 @@ export default function DataBrowser() {
     [metadata?.category_colors, moaOptions],
   );
 
-  const filtersActive = opera
-    ? hasOperaFilters(operaFilters)
+  const filtersActive = useTreatmentFinder
+    ? hasTreatmentFilters(treatmentFilters)
     : compoundFilter !== "" || moaFilter !== "" || wellKind !== "all";
-  const matchesOpera = useMemo(() => operaWellMatcher(metadata, operaFilters), [metadata, operaFilters]);
+  const matchesTreatment = useMemo(() => treatmentWellMatcher(metadata, treatmentFilters), [metadata, treatmentFilters]);
   const wellHighlightsActive = wellHighlightMode !== null;
 
   function clearMetadataFilters() {
     setCompoundFilter("");
     setMoaFilter("");
     setWellKind("all");
-    setOperaFilters(EMPTY_OPERA_FILTERS);
+    setTreatmentFilters(EMPTY_TREATMENT_FILTERS);
   }
 
   const { gridWells, matchCounts } = useMemo(() => {
@@ -1041,8 +1045,8 @@ export default function DataBrowser() {
     );
     for (const coordinate of plate.byAddress.values()) {
       const { address, row, column, image, hasImages, annotation: wellMetadata } = coordinate;
-      const matchesMetadataFilters = !filtersActive || (opera
-        ? matchesOpera(coordinate)
+      const matchesMetadataFilters = !filtersActive || (useTreatmentFinder
+        ? matchesTreatment(wellMetadata)
         : Boolean(
           wellMetadata &&
             (!compoundFilter || wellMetadata.compound === compoundFilter) &&
@@ -1109,13 +1113,14 @@ export default function DataBrowser() {
     focusedCoordinate?.address,
     focusedWellMetadata?.compound,
     labels.control,
-    matchesOpera,
+    matchesTreatment,
     moaColors,
     moaFilter,
     opera,
     plate,
     selected,
     selectedWells,
+    useTreatmentFinder,
     wellHighlightMode,
     wellHighlightsActive,
     wellKind,
@@ -1408,35 +1413,29 @@ export default function DataBrowser() {
 
           {summary.kind === "plate" && (
             <>
-              {opera && metadata ? (
-                <OperaWellFilters
+              {useTreatmentFinder && metadata ? (
+                <TreatmentFilters
                   key={selected.id}
                   metadata={metadata}
-                  filters={operaFilters}
-                  onChange={setOperaFilters}
+                  filters={treatmentFilters}
+                  onChange={setTreatmentFilters}
                   counts={matchCounts}
                 />
-              ) : metadata?.available && (
+              ) : metadata?.available && metadata.labels && (
                 <WellFilterPanel
-                  title={metadata.labels ? "Find " + pluralizeFilterLabel(labels.compound) : "Find treatments"}
-                  eyebrow={metadata.labels ? "Well highlighting" : undefined}
+                  title={"Find " + pluralizeFilterLabel(labels.compound)}
+                  eyebrow="Well highlighting"
                   onClear={filtersActive ? clearMetadataFilters : undefined}
                 >
                   <div className="metadata-filters">
                     <label>
-                      <span>
-                        {metadata.labels ? labels.compound : "Compound and dose"}
-                      </span>
+                      <span>{labels.compound}</span>
                       <select
                         data-testid="compound-filter"
                         value={compoundFilter}
                         onChange={(event) => setCompoundFilter(event.target.value)}
                       >
-                        <option value="">
-                          {metadata.labels
-                            ? "All " + pluralizeFilterLabel(labels.compound)
-                            : "All compounds"}
-                        </option>
+                        <option value="">All {pluralizeFilterLabel(labels.compound)}</option>
                         {compoundOptions.map(({ compound, doses }) => (
                           <option key={compound} value={compound}>
                             {compoundDoseLabel(compound, doses)}
@@ -1445,19 +1444,13 @@ export default function DataBrowser() {
                       </select>
                     </label>
                     <label>
-                      <span>
-                        {metadata.labels ? labels.moa : "MoA class"}
-                      </span>
+                      <span>{labels.moa}</span>
                       <select
                         data-testid="moa-filter"
                         value={moaFilter}
                         onChange={(event) => setMoaFilter(event.target.value)}
                       >
-                        <option value="">
-                          {metadata.labels
-                            ? "All " + pluralizeFilterLabel(labels.moa)
-                            : "All MoA classes"}
-                        </option>
+                        <option value="">All {pluralizeFilterLabel(labels.moa)}</option>
                         {moaOptions.map((moa) => (
                           <option key={moa} value={moa}>
                             {moa}
@@ -1466,7 +1459,7 @@ export default function DataBrowser() {
                       </select>
                     </label>
                     <label>
-                      <span>{metadata.labels ? labels.control : "Control status"}</span>
+                      <span>{labels.control}</span>
                       <select
                         data-testid="well-kind-filter"
                         value={wellKind}
@@ -1480,10 +1473,8 @@ export default function DataBrowser() {
                         }
                       >
                         <option value="all">All wells</option>
-                        <option value="treatment">{metadata.labels ? "Treatments" : "Treated"}</option>
-                        <option value="control">
-                          {metadata.labels ? labels.control : "Controls"}
-                        </option>
+                        <option value="treatment">Treatments</option>
+                        <option value="control">{labels.control}</option>
                       </select>
                     </label>
                   </div>
