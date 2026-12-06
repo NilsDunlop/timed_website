@@ -690,7 +690,7 @@ def test_opera_collection_labels_scale_and_stored_pixels(
     np.testing.assert_array_equal(served[crop], expected[crop])
 
 
-def test_opera_display_preset_follows_field_names_and_keeps_valid_saved_window(
+def test_opera_preset_follows_field_names_and_keeps_valid_saved_display_values(
     tmp_path: Path,
 ) -> None:
     plate = tmp_path / "opera.zarr"
@@ -705,11 +705,11 @@ def test_opera_display_preset_follows_field_names_and_keeps_valid_saved_window(
     attributes["ome"] = {
         "omero": {
             "channels": [
-                {"label": stored_names[0], "window": window},
-                {"label": stored_names[0], "window": window},
-                {"label": stored_names[2], "window": {**window, "start": 501}},
-                {"label": stored_names[3], "window": {**window, "end": 65536}},
-                {"label": stored_names[4], "window": {**window, "end": "500"}},
+                {"label": stored_names[0], "window": window, "active": True},
+                {"label": stored_names[1], "window": window, "active": False},
+                {"label": stored_names[2], "window": {**window, "start": 501}, "active": "false"},
+                {"label": stored_names[0], "window": window, "active": False},
+                {"label": stored_names[4], "window": {**window, "end": 65536}},
             ]
         }
     }
@@ -728,10 +728,12 @@ def test_opera_display_preset_follows_field_names_and_keeps_valid_saved_window(
 
     assert [channel["name"] for channel in channels] == stored_names
     assert [channel["display_order"] for channel in channels] == [2, 0, 1, 3, 4]
-    assert [channel["active"] for channel in channels] == [False, True, True, True, True]
-    expected_windows = [window, None, None, None, None]
+    expected_active = [False, False, True, True, True]
+    expected_windows = [window, window, None, None, None]
+    assert [channel["active"] for channel in channels] == expected_active
     assert [channel["window"] for channel in channels] == expected_windows
     assert [channel["label"] for channel in facade_channels] == stored_names
+    assert [channel["active"] for channel in facade_channels] == expected_active
     assert [channel.get("window") for channel in facade_channels] == expected_windows
 
 

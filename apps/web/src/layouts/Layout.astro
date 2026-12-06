@@ -29,6 +29,7 @@ const { title } = Astro.props;
 
 <style is:global>
   :root {
+    --well-neutral-color: #dce8dd;
     color-scheme: light;
     font-family:
       Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
@@ -483,7 +484,7 @@ const { title } = Astro.props;
     padding: 0.45rem;
     border-color: color-mix(in srgb, var(--well-color, #284b31) 65%, #284b31);
     color: #172019;
-    background: color-mix(in srgb, var(--well-color, #dce8dd) 28%, white);
+    background: color-mix(in srgb, var(--well-color, var(--well-neutral-color)) 28%, white);
   }
 
   .well-badge {
@@ -930,6 +931,11 @@ const { title } = Astro.props;
   .metadata-legend i.control {
     border-style: dashed;
     background: #a1a8b0;
+  }
+
+  .metadata-legend i.moa-unreported {
+    --legend-color: color-mix(in srgb, var(--well-neutral-color) 28%, white);
+    border-color: #284b31;
   }
 
   .metadata-panel details {

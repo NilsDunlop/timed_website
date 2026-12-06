@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
-from served_stores import write_sharded_timed_field
+from served_stores import write_json, write_sharded_timed_field
 from timed_dataserver.app import ServerSettings, create_app
 
 if TYPE_CHECKING:
@@ -122,6 +122,10 @@ def opera_setup(tmp_path: Path, write_audit: WriteAudit) -> Iterator[OperaSetup]
                     "source": "opera",
                 },
             )
+        write_json(
+            data / f"{plate}.zarr" / "acquisition_config.json",
+            {"wellplate_type": {"Num_wells_x": 24, "Num_wells_y": 16}},
+        )
     write_audit.watch(data)
 
     settings = ServerSettings(
@@ -158,11 +162,13 @@ def _get(client: TestClient, url: str) -> dict[str, Any]:
     return response.json()
 
 
-def test_opera_metadata_joins_exact_well_keys_and_reports_coverage(opera_setup: OperaSetup) -> None:
+def test_opera_metadata_joins_plate_and_well_addresses_and_reports_coverage(
+    opera_setup: OperaSetup,
+) -> None:
     client, parquet, urls = opera_setup
     _write_annotations(
         parquet,
-        OVCAR_C13,
+        {**OVCAR_C13, "well": " c013 "},
         U2OS_C13,
         {
             "plate": OVCAR,
@@ -315,11 +321,14 @@ def test_opera_metadata_preserves_typed_secondary_values(opera_setup: OperaSetup
     assert isinstance(wells["C13"]["dmso_pct"], (int, float))
 
 
+@pytest.mark.parametrize("well", ["C13", " c013 "])
 def test_duplicate_opera_annotations_name_the_key_and_leave_images_available(
-    opera_setup: OperaSetup,
+    opera_setup: OperaSetup, well: str
 ) -> None:
     client, parquet, urls = opera_setup
-    _write_annotations(parquet, OVCAR_C13, U2OS_C13, {**OVCAR_C13, "cmpdname": "Duplicate"})
+    _write_annotations(
+        parquet, OVCAR_C13, U2OS_C13, {**OVCAR_C13, "well": well, "cmpdname": "Duplicate"}
+    )
 
     response = client.get(f"{urls[OVCAR]}/metadata")
     assert response.status_code == 422, response.text
@@ -332,6 +341,28 @@ def test_duplicate_opera_annotations_name_the_key_and_leave_images_available(
     assert _get(client, f"{urls[U2OS]}/metadata")["wells"][0]["compound"] == "Aloxistatin"
     assert _get(client, f"{urls[OVCAR]}/summary")["first_image"]["path"] == "C13_s1.zarr"
     assert _get(client, f"{urls[OVCAR]}/wells/C13")["fields"][0]["path"] == "C13_s1.zarr"
+
+
+def test_out_of_layout_opera_annotations_leave_the_physical_plate_and_images_available(
+    opera_setup: OperaSetup,
+) -> None:
+    client, parquet, urls = opera_setup
+    _write_annotations(parquet, {**OVCAR_C13, "well": "Q01"}, U2OS_C13)
+
+    response = client.get(f"{urls[OVCAR]}/metadata")
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert OVCAR in detail
+    assert "'Q01' outside the declared 16 × 24 plate layout" in detail
+    assert _get(client, f"{urls[U2OS]}/metadata")["wells"][0]["compound"] == "Aloxistatin"
+    summary = _get(client, f"{urls[OVCAR]}/summary")
+    assert summary["physical_layout"] is True
+    assert summary["rows"] == list("ABCDEFGHIJKLMNOP")
+    assert summary["columns"] == [str(number) for number in range(1, 25)]
+    assert summary["first_image"]["path"] == "C13_s1.zarr"
+    field = _get(client, f"{urls[OVCAR]}/wells/C13")["fields"][0]["path"]
+    dataset_id = urls[OVCAR].rsplit("/", 1)[-1]
+    assert _get(client, f"/zarr/{dataset_id}/{field}/zarr.json")["node_type"] == "group"
 
 
 def test_opera_metadata_refreshes_when_added_and_replaced(opera_setup: OperaSetup) -> None:

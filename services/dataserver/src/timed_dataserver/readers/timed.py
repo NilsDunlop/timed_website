@@ -36,7 +36,7 @@ from ..omezarr import (
     OmeZarrError,
     VirtualResource,
     collection_resource,
-    collection_well_paths,
+    collection_well_inventory,
     timed_field_geometry,
 )
 from ..plate_metadata import OPERA_PLATES, PlateMetadataError
@@ -289,19 +289,22 @@ class TimedCollectionReader(NativeStoreReader):
         catalog = self.ctx.metadata_catalog
         if catalog is None or stem not in OPERA_PLATES:
             return await super().metadata()
+
+        def load_metadata() -> PlateMetadataResponse:
+            imaged_wells, dimensions = collection_well_inventory(self.dataset.path)
+            metadata = catalog.for_opera_plate(stem, dimensions)
+            if not metadata.wells:
+                return metadata
+            wells = [
+                well.model_copy(update={"has_images": well.well in imaged_wells})
+                for well in metadata.wells
+            ]
+            return metadata.model_copy(update={"wells": wells})
+
         try:
-            metadata = await anyio.to_thread.run_sync(catalog.for_opera_plate, stem)
+            return await anyio.to_thread.run_sync(load_metadata)
         except PlateMetadataError as exc:
             raise unprocessable(exc) from exc
-        if not metadata.wells:
-            return metadata
-
-        imaged_wells = collection_well_paths(self.dataset.path)
-        wells = [
-            well.model_copy(update={"has_images": well.well in imaged_wells})
-            for well in metadata.wells
-        ]
-        return metadata.model_copy(update={"wells": wells})
 
     def _virtual_resource(self, resource_path: str) -> VirtualResource | None:
         return collection_resource(self.dataset.path, resource_path)

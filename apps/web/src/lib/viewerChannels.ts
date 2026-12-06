@@ -145,9 +145,14 @@ async function operaContrast(source: Source, index: number, window: FieldChannel
       const pixels = raster.data;
       const size = Math.min(pixels.length, MAX_AUTO_SAMPLE_PIXELS);
       const sample = new Float64Array(size);
+      // Vary the position within each bin to avoid repeatedly sampling the same image columns.
+      const phaseStep = (Math.sqrt(5) - 1) / 2;
       let count = 0;
       for (let i = 0; i < size; i += 1) {
-        const value = pixels[Math.floor((i + 0.5) * pixels.length / size)];
+        const start = Math.floor(i * pixels.length / size);
+        const end = Math.floor((i + 1) * pixels.length / size);
+        const phase = (i * phaseStep) % 1;
+        const value = pixels[start + Math.floor(phase * (end - start))];
         if (Number.isFinite(value)) sample[count++] = value;
       }
       if (count > 0) {

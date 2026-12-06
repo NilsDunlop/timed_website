@@ -193,6 +193,15 @@ test("combines exact filters and keeps zero, false and unknown separate without 
   const clear = page.getByRole("button", { name: "Clear filters", exact: true });
   const criteria = (name: string) => page.getByLabel(name, { exact: true });
   const select = (name: string, label: string) => criteria(name).selectOption({ label });
+  const legend = page.getByLabel("Well color legend", { exact: true });
+  const unreported = legend.getByText("MoA class not reported", { exact: true }).locator("i");
+  await expect(unreported).toHaveCSS("background-color", await well(page, "C14").evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  ));
+  await expect(legend.getByText(/Metadata only \(no images\)$/)).toBeVisible();
+  await expect(well(page, "C13")).toHaveAccessibleDescription(/no images available/i);
+  await expect(well(page, "C14")).toHaveAttribute("data-has-images", "true");
+  await expect(legend.locator("i.control")).toBeVisible();
 
   await select("Compound", "Aloxistatin");
   await select("Dose (µM)", "0.083333");
@@ -235,6 +244,15 @@ test("combines exact filters and keeps zero, false and unknown separate without 
 
   await openPlate(page, ovcar);
   await expectMatches(page, ["C13", "C14"]);
+  await expect(legend.getByText("TUB", { exact: true })).toHaveCount(0);
+  await expect(unreported).toBeVisible();
+  if (!await criteria("MoA class").isVisible()) {
+    await page.getByText("More filters", { exact: true }).click();
+  }
+  await select("MoA class", "Not specified");
+  await expectMatches(page, ["C13", "C14"]);
+  await select("Control status", "Treated");
+  await expectMatches(page, ["C14"]);
   await well(page, "C14").click();
   await expect(page.getByTestId("plate-metadata")).toContainText("0.083333 µM");
   await expect(page.getByTestId("plate-metadata")).toContainText("0.0833333 µM");
@@ -287,5 +305,89 @@ test("opens the exact image field when plate annotations are unavailable", async
   await expectLinkPaths(single, ["C14_s5.zarr"]);
   await single.click();
   await expect(page.getByTestId("viewer-status")).toHaveText("Image ready", { timeout: 60000 });
+  await disconnect(page);
+});
+
+test("keeps valid fields open after annotation validation fails in Data, direct, and comparison views", async ({ page, browserErrors }) => {
+  browserErrors.allow(/server responded with a status of 422/, "The annotations and a later summary fail validation");
+  browserErrors.allow(/server responded with a status of 401/, "The test checks that an authentication failure still stops the viewer");
+  browserErrors.allow(/server responded with a status of 404/, "The test removes the selected image metadata for the final load");
+  await openFixtureFolder(page);
+  await openPlate(page, ovcar);
+  const datasetId = await openPlate(page, u2os);
+  await openedPlate(page, ovcar).click();
+  const detail = `Opera annotations for ${u2os} contain duplicate well 'C13'`;
+  const datasetRoute = `**/backend/api/datasets/${datasetId}`;
+  let metadataStatus = 422;
+  await page.route(`${datasetRoute}/metadata`, (route) => route.fulfill({
+    status: metadataStatus,
+    json: { detail: metadataStatus === 422 ? detail : "Authorization required" },
+  }));
+
+  await openedPlate(page, u2os).click();
+  await expect(page.getByRole("alert")).toContainText(detail);
+  await expect(well(page, "C13")).toHaveCount(0);
+  await well(page, "C14").click();
+  await expect(page.getByTestId("plate-metadata")).toContainText("Annotation unavailable");
+  await chooseSite(card(page, u2os, "C14"), 5);
+  const single = page.getByTestId("open-selected");
+  await expectLinkPaths(single, ["C14_s5.zarr"]);
+  const href = await single.getAttribute("href");
+  if (!href) throw new Error("Missing direct viewer link");
+  const direct = new URL(href, page.url()).href;
+  const status = page.getByTestId("viewer-status");
+  const warning = page.getByTestId("viewer-annotation-warning");
+  const facts = page.getByTestId("viewer-source-facts");
+
+  async function expectSingle() {
+    await expect(status).toHaveText("Image ready", { timeout: 60_000 });
+    await expect(warning).toContainText("Plate annotations unavailable");
+    await expect(warning).toContainText(detail);
+    await expect(facts.getByText("C14", { exact: true })).toBeVisible();
+    await expect(facts.getByText("5", { exact: true })).toBeVisible();
+    await expect(facts.getByText("Cell line", { exact: true })).toHaveCount(0);
+  }
+
+  await single.click();
+  await expectSingle();
+  await page.goBack();
+  await openedPlate(page, ovcar).click();
+  await well(page, "C13").click();
+  await chooseSite(card(page, ovcar, "C13"), 2);
+  const comparison = page.getByTestId("open-comparison");
+  await expectLinkPaths(comparison, ["C14_s5.zarr", "C13_s2.zarr"]);
+  await comparison.click();
+  await expect(status).toHaveText("Images ready", { timeout: 60_000 });
+  await expect(warning.locator("p")).toHaveCount(1);
+  await expect(warning).toContainText(detail);
+  await expect(facts.nth(1).getByText("DMSO", { exact: true })).toBeVisible();
+  await expect(facts.nth(1).getByText("OVCAR3", { exact: true })).toBeVisible();
+
+  await page.goto(direct);
+  await expectSingle();
+
+  metadataStatus = 401;
+  await page.goto(direct);
+  await expect(status).toHaveText("Viewer failed");
+  await expect(page.getByRole("alert")).toContainText("Authorization required");
+  await expect(warning).toHaveCount(0);
+
+  metadataStatus = 422;
+  const summaryRoute = `${datasetRoute}/summary`;
+  await page.route(summaryRoute, (route) => route.fulfill({
+    status: 422, json: { detail: "Invalid image summary" },
+  }));
+  await page.goto(direct);
+  await expect(status).toHaveText("Viewer failed");
+  await expect(page.getByRole("alert")).toContainText("Invalid image summary");
+  await page.unroute(summaryRoute);
+
+  await page.route(`**/backend/zarr/${datasetId}/C14_s5.zarr/zarr.json`, (route) => route.fulfill({
+    status: 404, json: { detail: "Missing image metadata" },
+  }));
+  await page.goto(direct);
+  await expect(status).toHaveText("Viewer failed");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(warning).toContainText(detail);
   await disconnect(page);
 });

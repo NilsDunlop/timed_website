@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from sys import float_info
@@ -355,9 +356,10 @@ def _collection_fields(path: Path) -> list[CollectionField]:
     return list(_COLLECTION_FIELDS.get(path, path, lambda: tuple(_scan_collection(path))))
 
 
-def collection_well_paths(store: Path) -> set[str]:
-    """Wells with fields in the plate inventory used by the image summary."""
-    return {f"{row}{column}" for row, column, _site, _field in _collection_fields(store)}
+def collection_well_inventory(store: Path) -> tuple[set[str], tuple[int, int] | None]:
+    """Canonical imaged well addresses and the physical dimensions they fit."""
+    wells = {(row, int(column)) for row, column, _site, _field in _collection_fields(store)}
+    return {f"{row}{column:02d}" for row, column in wells}, _collection_dimensions(store, wells)
 
 
 def _scan_collection(path: Path) -> list[CollectionField]:
@@ -566,10 +568,8 @@ def _opera_calibration(
     return names, float(pixel_size)
 
 
-def _opera_window(source_channel: Any, name: str) -> WindowSummary | None:
+def _opera_window(source_channel: dict[str, Any]) -> WindowSummary | None:
     """Use a source OMERO window only when it describes the matching uint16 plane."""
-    if not isinstance(source_channel, dict) or source_channel.get("label", name) != name:
-        return None
     window = source_channel.get("window")
     if not isinstance(window, dict):
         return None
@@ -595,13 +595,18 @@ def _opera_channels(attributes: dict[str, Any], names: list[str]) -> list[Channe
     channels = []
     for name, source_channel in zip(names, recorded, strict=True):
         order, color, active = _OPERA_CHANNEL_PRESET.get(name.strip(), (None, None, None))
+        if not isinstance(source_channel, dict) or source_channel.get("label", name) != name:
+            source_channel = {}
+        saved_active = source_channel.get("active")
+        if active is True and isinstance(saved_active, bool):
+            active = saved_active
         channels.append(
             ChannelSummary(
                 name=name,
                 color=color,
                 active=active,
                 display_order=order,
-                window=_opera_window(source_channel, name),
+                window=_opera_window(source_channel),
             )
         )
     return channels
@@ -840,6 +845,18 @@ def _timed_plate_dimensions(store: Path) -> tuple[int, int] | None:
     return model_dimensions
 
 
+def _collection_dimensions(
+    store: Path, wells: Iterable[tuple[str, int]]
+) -> tuple[int, int] | None:
+    dimensions = _timed_plate_dimensions(store)
+    if dimensions is None:
+        return None
+    rows, columns = dimensions
+    row_names = {plate_row_name(row) for row in range(1, rows + 1)}
+    fits = all(row in row_names and 1 <= column <= columns for row, column in wells)
+    return dimensions if fits else None
+
+
 def _collection_plate_summary(store: Path) -> PlateSummary:
     fields = _collection_fields(store)
     if not fields:
@@ -855,14 +872,12 @@ def _collection_plate_summary(store: Path) -> PlateSummary:
     rows = list(dict.fromkeys(well.row for well in wells))
     columns = sorted({well.column for well in wells}, key=lambda value: int(value))
     physical_layout = None
-    dimensions = _timed_plate_dimensions(store)
+    dimensions = _collection_dimensions(store, ((well.row, int(well.column)) for well in wells))
     if dimensions is not None:
         row_count, column_count = dimensions
-        plate_rows = [plate_row_name(number) for number in range(1, row_count + 1)]
-        plate_columns = [str(number) for number in range(1, column_count + 1)]
-        if set(rows).issubset(plate_rows) and set(columns).issubset(plate_columns):
-            rows, columns = plate_rows, plate_columns
-            physical_layout = True
+        rows = [plate_row_name(number) for number in range(1, row_count + 1)]
+        columns = [str(number) for number in range(1, column_count + 1)]
+        physical_layout = True
     first_field = fields[0][3]
     return PlateSummary(
         name=store.name,

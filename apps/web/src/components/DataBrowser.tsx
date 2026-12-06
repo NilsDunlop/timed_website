@@ -973,6 +973,9 @@ export default function DataBrowser() {
   const focusedWellPath = focusedCoordinate?.address;
   const focusedWellMetadata = focusedCoordinate?.annotation;
   const opera = hasOperaAnnotations(metadata);
+  const hasUnreportedMoa = opera && (metadata?.wells ?? []).some(
+    (well) => well.is_control === false && !well.moa?.trim(),
+  );
 
   const compoundOptions = useMemo(() => {
     const compounds = new Map<string, Set<number>>();
@@ -1590,6 +1593,12 @@ export default function DataBrowser() {
                       {moa}
                     </span>
                   ))}
+                  {hasUnreportedMoa && (
+                    <span>
+                      <i className="moa-unreported" aria-hidden="true" />
+                      MoA class not reported
+                    </span>
+                  )}
                   {(metadata.wells ?? []).some((well) => well.is_control) && (
                     <span>
                       <i className="control" aria-hidden="true" />

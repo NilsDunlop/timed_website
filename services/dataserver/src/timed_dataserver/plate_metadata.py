@@ -24,11 +24,13 @@ from .models import (
 )
 from .opera_annotation_fields import OPERA_ANNOTATION_FIELDS, opera_annotation_values
 from .paths import PathForbiddenError, PathNotFoundError, RootGuard, error_reason
+from .plate_axes import plate_row_name
 
 DATASET_NAME = re.compile(
     r"^(?P<barcode>[A-Za-z]+\d+)_(?P<plate>P(?P<series>\d+)\.(?P<replicate>\d+))$"
 )
 OPERA_PLATES = frozenset({"KURA_OVCAR_48h_JUMP_CPDs", "KURA_U2OS_48h_JUMP_CPDs"})
+_OPERA_WELL = re.compile(r"([A-Za-z]+)([0-9]+)")
 _OPERA_PARQUET = "timed_moac_plate_metadata.parquet"
 _OPERA_SUMMARY_COLUMNS = (
     "well",
@@ -211,7 +213,9 @@ def _common_value(rows: list[dict[str, Any]], column: str) -> Any:
     return value if all(row.get(column) == value for row in rows) else None
 
 
-def _opera_annotations(path: Path, stem: str) -> PlateMetadataResponse:
+def _opera_annotations(
+    path: Path, stem: str, dimensions: tuple[int, int] | None
+) -> PlateMetadataResponse:
     context = f"{_OPERA_PARQUET} for plate {stem!r}"
     try:
         parquet = ds.dataset(path, format="parquet")
@@ -233,13 +237,27 @@ def _opera_annotations(path: Path, stem: str) -> PlateMetadataResponse:
     if not rows:
         return PlateMetadataResponse(available=False)
 
+    row_labels, column_labels = set(), set()
+    if dimensions is not None:
+        row_count, column_count = dimensions
+        row_labels = {plate_row_name(number) for number in range(1, row_count + 1)}
+        column_labels = {str(number) for number in range(1, column_count + 1)}
     well_rows = {}
     for row in rows:
-        well = row["well"]
-        if not isinstance(well, str) or not well.strip():
+        raw_well = row["well"]
+        match = _OPERA_WELL.fullmatch(raw_well.strip()) if isinstance(raw_well, str) else None
+        column = match[2].lstrip("0") if match else ""
+        if not match or not column:
             raise PlateMetadataError(f"Well metadata {context} contains an empty or invalid well")
+        row_label = match[1].upper()
+        well = row_label + column.zfill(2)
         if well in well_rows:
             raise PlateMetadataError(f"Well metadata {context} contains duplicate well {well!r}")
+        if dimensions is not None and (row_label not in row_labels or column not in column_labels):
+            raise PlateMetadataError(
+                f"Well metadata {context} contains well {well!r} outside the declared "
+                f"{row_count} × {column_count} plate layout"
+            )
         well_rows[well] = row
 
     try:
@@ -283,12 +301,16 @@ class PlateMetadataCatalog:
         self._opera_cache = FileMemo[PlateMetadataResponse](max_entries=len(OPERA_PLATES))
         self._guard = RootGuard((self.root,))
 
-    def for_opera_plate(self, stem: str) -> PlateMetadataResponse:
+    def for_opera_plate(
+        self, stem: str, dimensions: tuple[int, int] | None
+    ) -> PlateMetadataResponse:
         """Read the selected plate's annotation rows from the shared Parquet."""
         try:
             path = self._guard.resolve(_OPERA_PARQUET, must_exist=False)
             if path.is_file():
-                return self._opera_cache.get(stem, path, lambda: _opera_annotations(path, stem))
+                return self._opera_cache.get(
+                    (stem, dimensions), path, lambda: _opera_annotations(path, stem, dimensions)
+                )
         except PathForbiddenError as exc:
             raise PlateMetadataError(f"Well metadata {_OPERA_PARQUET} escapes its root") from exc
         except (FileNotFoundError, PathNotFoundError):

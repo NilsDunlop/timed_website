@@ -137,6 +137,20 @@ test("Opera auto contrast uses both Viv limits and preserves the cached pixels",
   expect(pixels).toEqual(original);
 });
 
+test("Opera contrast sampling sees sparse columns that repeat at a fixed stride", async () => {
+  const width = 1024;
+  const pixels = Uint16Array.from({ length: width * width }, (_value, index) =>
+    index % 128 === 0 ? 2000 : 100,
+  );
+  const { loader, requests } = fakeLoader([2, 1, width, width], async () => ({ data: pixels }));
+
+  const states = await channelStates(loader, { ...image([{ name: "Alexa 488" }]), auto_contrast: true });
+
+  expect(getChannelStats(pixels.slice()).contrastLimits).toEqual([100, 2000]);
+  expect(states[0].contrast).toEqual([100, 2000]);
+  expect(requests).toEqual([{ selection: { t: 0, c: 0 } }]);
+});
+
 test("Opera auto contrast keeps valid uint16 controls for zero, constant, and unreadable planes", async () => {
   const { loader } = fakeLoader([2, 3, 64, 64], async ({ selection }) => {
     if (selection.c === 2) throw new Error("Unavailable sample");

@@ -337,6 +337,7 @@ export default function ImageViewer() {
   const [controlsOpen, setControlsOpen] = useState(true);
   const [status, setStatus] = useState("Loading metadata…");
   const [error, setError] = useState("");
+  const [annotationWarnings, setAnnotationWarnings] = useState<[string, string][]>([]);
   const frameReadiness = useRef(new FrameReadinessTracker());
   const settledFrame = useRef("");
   const timeDirection = useRef<1 | -1>(1);
@@ -425,7 +426,8 @@ export default function ImageViewer() {
               apiErrorMessage(summaryResult.error, "Could not load dataset summary"),
             );
           }
-          if (!metadataResult.data && metadataResult.response.status !== 404) {
+          const metadataStatus = metadataResult.response.status;
+          if (!metadataResult.data && metadataStatus !== 404 && metadataStatus !== 422) {
             throw new Error(
               apiErrorMessage(metadataResult.error, "Could not load plate metadata"),
             );
@@ -433,6 +435,9 @@ export default function ImageViewer() {
           return {
             summary: summaryResult.data,
             metadata: metadataResult.data ?? null,
+            annotationWarning: metadataStatus === 422
+              ? apiErrorMessage(metadataResult.error, "Annotation validation failed.")
+              : null,
           };
         }
 
@@ -451,6 +456,16 @@ export default function ImageViewer() {
         const sourceDetails = await Promise.all(
           sourceSpecs.map((source) => detailsFor(source.datasetId)),
         );
+        const warningsByDataset = new Map<string, string>();
+        sourceDetails.forEach(({ summary, annotationWarning }, index) => {
+          if (annotationWarning) {
+            warningsByDataset.set(
+              sourceSpecs[index].datasetId,
+              `Plate annotations unavailable for ${summary.name}. ${annotationWarning}`,
+            );
+          }
+        });
+        if (active) setAnnotationWarnings([...warningsByDataset]);
         const configuredSources = sourceSpecs.map((source, index) => {
           const details = sourceDetails[index];
           const selectedImage = details
@@ -1850,6 +1865,13 @@ export default function ImageViewer() {
         {error && (
           <div className="notice error" role="alert">
             {error}
+          </div>
+        )}
+        {annotationWarnings.length > 0 && (
+          <div className="notice warning" role="status" data-testid="viewer-annotation-warning">
+            {annotationWarnings.map(([datasetId, message]) => (
+              <p key={datasetId}>{message}</p>
+            ))}
           </div>
         )}
         {qcError && (
