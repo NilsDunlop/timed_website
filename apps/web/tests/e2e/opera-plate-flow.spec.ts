@@ -8,7 +8,8 @@ const plateLabels = new Map([[ovcar, "P1.OVCAR"], [u2os, "P1.U2OS"]]);
 const allU2os = ["B18", "C13", "C14", "C15", "C16"];
 const rows384 = Array.from("ABCDEFGHIJKLMNOP");
 const columns384 = Array.from({ length: 24 }, (_, index) => String(index + 1));
-const treatmentFilters = ["Cell line", "Compound", "MoA class", "Dose (µM)", "Control status"];
+const primaryTreatmentFilters = ["Cell line", "Compound", "MoA class"];
+const secondaryTreatmentFilters = ["Dose (µM)", "Control status"];
 
 function well(page: Page, address: string) {
   return page.getByRole("button", { name: `Well ${address}`, exact: true });
@@ -96,13 +97,30 @@ async function horizontalPosition(cell: Locator) {
 async function expectFinderLayout(page: Page, finder: Locator, width: number) {
   const control = (name: string) => finder.getByRole("combobox", { name, exact: true });
   const controls = finder.getByRole("combobox");
+  const more = finder.locator("summary");
+  const disclosure = more.locator("..");
   await expect(finder.getByRole("heading", { name: "Find treatments", exact: true })).toBeVisible();
-  await expect(controls).toHaveCount(treatmentFilters.length);
-  for (const [index, name] of treatmentFilters.entries()) {
+  await expect(finder.getByText(/wells match/)).toHaveCount(0);
+  await expect(finder.getByRole("status")).toHaveCount(0);
+  await expect(more).toHaveText("More filters");
+  await expect(disclosure).not.toHaveAttribute("open", "");
+  await expect(controls).toHaveCount(primaryTreatmentFilters.length);
+
+  await controls.first().focus();
+  for (const [index, name] of primaryTreatmentFilters.entries()) {
     await expect(controls.nth(index)).toHaveAccessibleName(name);
-    await expect(control(name)).toBeVisible();
+    await expect(control(name)).toBeFocused();
+    await page.keyboard.press("Tab");
   }
-  for (const label of ["More filters", "Image availability", "Secondary field"]) {
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveAttribute("open", "");
+  await expect(controls).toHaveCount(primaryTreatmentFilters.length + secondaryTreatmentFilters.length);
+  for (const name of secondaryTreatmentFilters) {
+    await page.keyboard.press("Tab");
+    await expect(control(name)).toBeFocused();
+  }
+  for (const label of ["Image availability", "Secondary field"]) {
     await expect(finder.getByText(label, { exact: true })).toHaveCount(0);
   }
 
@@ -129,11 +147,10 @@ async function expectFinderLayout(page: Page, finder: Locator, width: number) {
     expect(boxes[4].top).toBeCloseTo(boxes[3].top, 0);
   }
 
-  await controls.first().focus();
-  for (const [index, name] of treatmentFilters.entries()) {
-    if (index > 0) await page.keyboard.press("Tab");
-    await expect(control(name)).toBeFocused();
-  }
+  await more.press("Space");
+  await expect(more).toBeFocused();
+  await expect(disclosure).not.toHaveAttribute("open", "");
+  await expect(controls).toHaveCount(primaryTreatmentFilters.length);
 }
 
 for (const width of [1440, 720]) {
@@ -242,7 +259,7 @@ test("inspects the plate union with a full tray and opens the image-only well", 
 });
 
 for (const width of [1440, 720]) {
-  test(`shares five keyboard-accessible treatment filters across plates at ${width}px`, async ({ page }) => {
+  test(`shares a keyboard-accessible treatment finder with a collapsed disclosure at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const reads = watchImageReads(page);
     const finder = page.getByRole("region", { name: "Well filters", exact: true });
@@ -251,8 +268,10 @@ for (const width of [1440, 720]) {
     const select = (name: string, label: string) => criteria(name).selectOption({ label });
     const lines = criteria("Cell line");
     const compound = criteria("Compound");
+    const dose = criteria("Dose (µM)");
+    const control = criteria("Control status");
+    const more = finder.locator("summary");
     const details = page.getByTestId("plate-metadata");
-    const status = finder.getByRole("status");
 
     await openData(page);
     await openPlate(page, "test_plate");
@@ -261,11 +280,14 @@ for (const width of [1440, 720]) {
     await expect(lines).toHaveValue("");
     await select("Cell line", "Synthetic cells");
     await expect(well(page, "A1")).toHaveClass(/well-highlighted/);
-    await select("Dose (µM)", "1.25");
+    await more.press("Enter");
+    await dose.selectOption({ label: "1.25" });
+    await more.press("Enter");
+    await expect(more).toHaveText("More filters · 1.25 µM");
+    await expect(dose).toBeHidden();
     await expect(compound).toHaveValue("");
     await expect(well(page, "A1")).toHaveClass(/well-highlighted/);
     await expect(well(page, "A2")).toHaveClass(/well-dimmed/);
-    await expect(status).toHaveText("1 of 3 wells match · 1 with images");
     await well(page, "A1").press("Enter");
     await expect(details).toContainText("Compound Alpha · 1.25 µM");
     await details.getByText("Biological annotation", { exact: true }).press("Enter");
@@ -306,9 +328,13 @@ for (const width of [1440, 720]) {
     await expectMatches(page, allU2os);
 
     await expect(compound).toHaveValue("");
-    await select("Dose (µM)", "0.083333");
+    await more.press("Enter");
+    await dose.selectOption({ label: "0.083333" });
     await expectMatches(page, ["C13", "C14"]);
-    await expect(status).toHaveText("2 of 5 wells match · 1 with images");
+    await more.press("Enter");
+    await expect(more).toHaveText("More filters · 0.083333 µM");
+    await expect(dose).toBeHidden();
+    await expectMatches(page, ["C13", "C14"]);
     await compound.selectOption({ label: "Aloxistatin · 0.083333 µM" });
     await expectMatches(page, ["C13"]);
     await well(page, "C13").press("Enter");
@@ -319,14 +345,27 @@ for (const width of [1440, 720]) {
     await expect(card(page, u2os, "C13")).toHaveCount(0);
     await clear.press("Enter");
     await expectMatches(page, allU2os);
+    await expect(more).toHaveText("More filters");
     await expect(details).toContainText("Aloxistatin");
 
-    await select("Dose (µM)", "0");
-    await select("Control status", "Treated");
+    await more.press("Enter");
+    await dose.selectOption({ label: "0" });
+    await control.selectOption({ label: "Treated" });
     await expectMatches(page, []);
-    await select("Control status", "Control");
+    await control.selectOption({ label: "Control" });
     await expectMatches(page, ["C15"]);
+    await more.press("Enter");
+    await expect(more).toHaveText("More filters · 0 µM · Control");
+    await expect(control).toBeHidden();
+    await expectMatches(page, ["C15"]);
+    await more.press("Enter");
+    await expect(dose.locator("option:checked")).toHaveText("0");
+    await expect(control.locator("option:checked")).toHaveText("Control");
+    await more.press("Enter");
     await clear.press("Enter");
+    await expect(lines).toBeFocused();
+    await expect(more).toHaveText("More filters");
+    await expectMatches(page, allU2os);
     await select("MoA class", "No MoA class");
     await expectMatches(page, ["B18", "C13", "C14"]);
     expect(reads).toEqual(readsBeforeFiltering);

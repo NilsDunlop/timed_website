@@ -1036,10 +1036,9 @@ export default function DataBrowser() {
     setTreatmentFilters(EMPTY_TREATMENT_FILTERS);
   }
 
-  const { gridWells, matchCounts } = useMemo(() => {
+  const gridWells = useMemo(() => {
     const gridWells = new Map<string, PlateGridWell>();
-    const matchCounts = { total: plate.byAddress.size, matching: 0, imaged: 0 };
-    if (!selected) return { gridWells, matchCounts };
+    if (!selected) return gridWells;
     const trayPaths = new Set(
       selectedWells.filter((well) => well.datasetId === selected.id).map((well) => well.path),
     );
@@ -1064,10 +1063,6 @@ export default function DataBrowser() {
             ? Boolean(wellMetadata?.is_control)
             : true;
       const matches = matchesMetadataFilters && matchesWellHighlight;
-      if (matches) {
-        matchCounts.matching++;
-        if (hasImages) matchCounts.imaged++;
-      }
       const inTray = image != null && trayPaths.has(image.path);
       const color = wellMetadata?.is_control
         ? "#7b8490"
@@ -1105,7 +1100,7 @@ export default function DataBrowser() {
         title: description,
       });
     }
-    return { gridWells, matchCounts };
+    return gridWells;
   }, [
     busy,
     compoundFilter,
@@ -1419,7 +1414,6 @@ export default function DataBrowser() {
                   metadata={metadata}
                   filters={treatmentFilters}
                   onChange={setTreatmentFilters}
-                  counts={matchCounts}
                 />
               ) : metadata?.available && metadata.labels && (
                 <WellFilterPanel
