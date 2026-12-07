@@ -2,7 +2,12 @@ import { getChannelStats } from "@hms-dbmi/viv";
 import { expect, test } from "@playwright/test";
 
 import type { PlateMetadata } from "../../src/lib/plateMetadata";
-import { channelStates, contrastStep } from "../../src/lib/viewerChannels";
+import {
+  channelControlOrder,
+  channelStates,
+  contrastStep,
+  selectedOperaImage,
+} from "../../src/lib/viewerChannels";
 import { viewerSourceIdentity } from "../../src/lib/viewerSourceIdentity";
 import type {
   ImageSummary,
@@ -20,6 +25,7 @@ function fakeLoader(
   const source = {
     labels: ["t", "c", "y", "x"],
     shape,
+    dtype: "Uint16",
     getRaster: (request: RasterRequest) => {
       requests.push(request);
       return getRaster(request);
@@ -118,6 +124,78 @@ test("channelStates returns no channels for an empty loader", async () => {
   expect(await channelStates([], image([{ name: "DNA" }]))).toEqual([]);
 });
 
+test("Opera auto contrast uses both Viv limits and preserves the cached pixels", async () => {
+  const pixels = Uint16Array.from({ length: 64 * 64 }, (_value, index) => 100 + index % 151);
+  pixels[1024] = 65535;
+  const original = pixels.slice();
+  const { loader, requests } = fakeLoader([2, 1, 64, 64], async () => ({ data: pixels }));
+  const states = await channelStates(loader, { ...image([{ name: "Alexa 488" }]), auto_contrast: true });
+
+  expect(requests).toEqual([{ selection: { t: 0, c: 0 } }]);
+  expect(states[0].contrast).toEqual(getChannelStats(original.slice()).contrastLimits);
+  expect(states[0].contrast[1]).toBeLessThan(400);
+  expect(pixels).toEqual(original);
+});
+
+test("Opera contrast sampling sees sparse columns that repeat at a fixed stride", async () => {
+  const width = 1024;
+  const pixels = Uint16Array.from({ length: width * width }, (_value, index) =>
+    index % 128 === 0 ? 2000 : 100,
+  );
+  const { loader, requests } = fakeLoader([2, 1, width, width], async () => ({ data: pixels }));
+
+  const states = await channelStates(loader, { ...image([{ name: "Alexa 488" }]), auto_contrast: true });
+
+  expect(getChannelStats(pixels.slice()).contrastLimits).toEqual([100, 2000]);
+  expect(states[0].contrast).toEqual([100, 2000]);
+  expect(requests).toEqual([{ selection: { t: 0, c: 0 } }]);
+});
+
+test("Opera auto contrast keeps valid uint16 controls for zero, constant, and unreadable planes", async () => {
+  const { loader } = fakeLoader([2, 3, 64, 64], async ({ selection }) => {
+    if (selection.c === 2) throw new Error("Unavailable sample");
+    return { data: new Uint16Array(64 * 64).fill(selection.c === 0 ? 0 : 140) };
+  });
+  const states = await channelStates(loader, { ...image([]), auto_contrast: true });
+  expect(states.map(({ contrast }) => contrast)).toEqual([[0, 65535], [0, 65535], [0, 65535]]);
+  expect(states.map(({ domain }) => domain)).toEqual([[0, 65535], [0, 65535], [0, 65535]]);
+});
+
+test("Opera field windows and control order leave the stored channel indexes intact", async () => {
+  const { loader, requests } = fakeLoader([2, 3, 64, 64], async () => ({ data: new Uint16Array(4096) }));
+  const summary = { ...image([{ name: "First field channel" }]), auto_contrast: true };
+  const selected = selectedOperaImage(summary, [
+    { label: "ChromaLIVE 488/650-760", color: "D64545", display_order: 3 },
+    { label: "Brightfield", color: "FFFFFF", active: false, display_order: 2 },
+    { label: "ChromaLIVE 640-650-760", color: "D64545", display_order: 4, window: { start: 112, end: 625 } },
+  ]);
+  const states = await channelStates(loader, selected);
+  expect(channelControlOrder(states)).toEqual([1, 0, 2]);
+  expect(states.map(({ name }) => name)).toEqual(["ChromaLIVE 488/650-760", "Brightfield", "ChromaLIVE 640-650-760"]);
+  expect(states.map(({ visible, color }) => ({ visible, color }))).toEqual([
+    { visible: true, color: [214, 69, 69] },
+    { visible: false, color: [255, 255, 255] },
+    { visible: true, color: [214, 69, 69] },
+  ]);
+  expect(states[2].contrast).toEqual([112, 625]);
+  expect(requests).toEqual([{ selection: { t: 0, c: 0 } }, { selection: { t: 0, c: 1 } }]);
+});
+
+test("Opera contrast uses one central tile for a large coarsest level", async () => {
+  const { loader, requests } = fakeLoader([2, 1, 6000, 5000], async () => ({ data: new Uint16Array(4096) }));
+  const tileRequests: Array<RasterRequest & { x: number; y: number }> = [];
+  Object.assign(loader[0], {
+    tileSize: 512,
+    getTile(request: RasterRequest & { x: number; y: number }) {
+      tileRequests.push(request);
+      return Promise.resolve({ data: new Uint16Array(4096) });
+    },
+  });
+  await channelStates(loader, { ...image([{ name: "Alexa 488" }]), auto_contrast: true });
+  expect(requests).toEqual([]);
+  expect(tileRequests).toEqual([{ selection: { t: 0, c: 0 }, x: 4, y: 5 }]);
+});
+
 test("contrastStep puts every whole window value of integer data on the slider", () => {
   const timed = { domain: [0, 65535], contrast: [100, 65535] } as const;
   const cellHealthDna = { domain: [0, 27000], contrast: [292, 11552] } as const;
@@ -159,6 +237,7 @@ test("viewerSourceIdentity describes legacy plate metadata", () => {
     compoundLabel: "Compound",
     compound: "Staurosporine",
     concentration: "10 µM",
+    cellLine: null,
     well: "C03",
     site: "1",
     plate: "PB100140_P2.1",
@@ -167,6 +246,7 @@ test("viewerSourceIdentity describes legacy plate metadata", () => {
     compoundLabel: "Compound",
     compound: "Control",
     concentration: "Not specified",
+    cellLine: null,
     well: "C04",
     site: "2",
     plate: "PB100140_P2.1",
@@ -175,6 +255,7 @@ test("viewerSourceIdentity describes legacy plate metadata", () => {
     compoundLabel: "Compound",
     compound: "Not specified",
     concentration: "Not specified",
+    cellLine: null,
     well: "B02",
     site: "0",
     plate: "Not specified",
@@ -196,6 +277,7 @@ test("viewerSourceIdentity uses labelled metadata and hides a missing dose", () 
     compoundLabel: "Gene",
     compound: "EMPTY",
     concentration: null,
+    cellLine: null,
     well: "A01",
     site: "1",
     plate: "SQ00014610",
@@ -203,4 +285,61 @@ test("viewerSourceIdentity uses labelled metadata and hides a missing dose", () 
   expect(viewerSourceIdentity(viewerSource("A02_s3.zarr", metadata)).concentration).toBe(
     "10 µM",
   );
+});
+
+test("viewerSourceIdentity uses the Opera series label independently of replicate", () => {
+  const u2os: PlateMetadata = {
+    available: true,
+    plate: { plate_id: " U2OS_48h_JUMP_CPDs ", plate_replicate: 7 },
+    annotation_fields: [],
+    wells: [
+      {
+        well: "C14",
+        compound: "Dexamethasone",
+        dose_um: 0.083333,
+        cell_line: "U2OS",
+        is_control: false,
+      },
+      { well: "C15", cell_line: "Kuramochi", is_control: null },
+    ],
+  };
+  const ovcar: PlateMetadata = {
+    available: true,
+    plate: { plate_id: "OVCAR_48h_JUMP_CPDs" },
+    annotation_fields: [],
+    wells: [{ well: "C13", compound: "DMSO", dose_um: 0, cell_line: "OVCAR3", is_control: true }],
+  };
+
+  expect(viewerSourceIdentity(viewerSource("C14_s5.zarr", u2os))).toMatchObject({
+    plate: "P1.U2OS",
+    cellLine: "U2OS",
+    well: "C14",
+    site: "5",
+    concentration: "0.083333 µM",
+  });
+  expect(viewerSourceIdentity(viewerSource("C15_s1.zarr", u2os))).toMatchObject({
+    plate: "P1.U2OS",
+    cellLine: "Kuramochi",
+  });
+  expect(viewerSourceIdentity(viewerSource("C13_s2.zarr", ovcar))).toMatchObject({
+    plate: "P1.OVCAR",
+    cellLine: "OVCAR3",
+    well: "C13",
+    site: "2",
+    concentration: "0 µM",
+  });
+});
+
+test("viewerSourceIdentity keeps an unrecognised plate ID", () => {
+  const metadata: PlateMetadata = {
+    available: true,
+    plate: { plate_id: "u2os_48h_JUMP_CPDs", plate_replicate: 1 },
+    annotation_fields: [],
+    wells: [{ well: "C14", cell_line: "U2OS", is_control: null }],
+  };
+
+  expect(viewerSourceIdentity(viewerSource("C14_s5.zarr", metadata))).toMatchObject({
+    plate: "u2os_48h_JUMP_CPDs",
+    cellLine: "U2OS",
+  });
 });

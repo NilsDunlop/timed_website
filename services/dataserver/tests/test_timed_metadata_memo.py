@@ -135,6 +135,48 @@ def test_an_added_or_removed_field_is_listed_on_the_next_request(
     assert client.get(f"/zarr/{dataset}/C04_s1.zarr/zarr.json", headers=AUTH).status_code == 404
 
 
+def test_header_arrival_exposes_the_field_without_a_plate_relist(
+    client: TestClient,
+    plate: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pending = plate / "C04_s1.zarr"
+    pending.mkdir()
+    dataset = _link(client, plate)
+    assert _wells(client, dataset) == ["C03"]
+    assert client.get(f"/api/datasets/{dataset}/wells/C04", headers=AUTH).status_code == 404
+
+    header_checks: list[Path] = []
+    check_header = omezarr._has_collection_header
+
+    def track_header(path: Path) -> bool:
+        header_checks.append(path)
+        return check_header(path)
+
+    def unexpected_scan(path: Path) -> None:
+        pytest.fail(f"Unexpected plate relist for {path.name}")
+
+    monkeypatch.setattr(omezarr, "_has_collection_header", track_header)
+    monkeypatch.setattr(omezarr, "_scan_collection", unexpected_scan)
+
+    source_header = plate / "C03_s1.zarr" / "zarr.json"
+    metadata = json.loads(source_header.read_text(encoding="utf-8"))
+    metadata["attributes"]["timed"]["well"] = "C04"
+    write_json(pending / "zarr.json", metadata)
+
+    assert _wells(client, dataset) == ["C03", "C04"]
+    fields = client.get(f"/api/datasets/{dataset}/wells/C04", headers=AUTH)
+    assert fields.status_code == 200, fields.text
+    assert [field["path"] for field in fields.json()["fields"]] == ["C04_s1.zarr"]
+    assert _wells(client, dataset) == ["C03", "C04"]
+    metadata["data_type"] = "float32"
+    write_json(pending / "zarr.json", metadata)
+    malformed = client.get(f"/api/datasets/{dataset}/wells/C04", headers=AUTH)
+    assert malformed.status_code == 404
+    assert "must use uint16 pixels" in malformed.json()["detail"]
+    assert header_checks == [pending]
+
+
 def test_rewritten_field_metadata_is_read_again(client: TestClient, plate: Path) -> None:
     dataset = _link(client, plate)
     array_metadata = f"/zarr/{dataset}/C03_s1.zarr/s0/zarr.json"

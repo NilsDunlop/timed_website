@@ -56,7 +56,7 @@ test("starts a local server, renders time data, and stops it", async ({
   await expect(page.locator(".well-selector-legend")).toBeVisible();
   await page
     .getByTestId("compound-filter")
-    .selectOption({ value: "Compound Alpha" });
+    .selectOption({ label: "Compound Alpha · 1.25 µM" });
   const firstWell = page.getByRole("button", { name: "Well A1" });
   await expect(firstWell).toHaveClass(/well-highlighted/);
   await expect(page.getByRole("button", { name: "Well A2" })).toHaveClass(
@@ -70,7 +70,7 @@ test("starts a local server, renders time data, and stops it", async ({
   const browserBiologicalAnnotation = metadataPanel
     .locator("details")
     .filter({ hasText: "Biological annotation" });
-  await expect(browserBiologicalAnnotation).toContainText("MOA");
+  await expect(browserBiologicalAnnotation).toContainText("MoA class");
   await expect(browserBiologicalAnnotation).not.toHaveAttribute("open", "");
   await expect(
     metadataPanel.locator("details").filter({ hasText: "Plate and experiment" }),

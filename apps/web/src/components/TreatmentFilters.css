@@ -1,0 +1,27 @@
+.treatment-filter-more > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.treatment-filter-more[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+.metadata-filters.treatment-filter-controls {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.treatment-filter-controls label,
+.treatment-filter-controls select {
+  min-width: 0;
+}
+
+.treatment-filter-controls select {
+  width: 100%;
+}
+
+@media (max-width: 52rem) {
+  .metadata-filters.treatment-filter-controls {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  }
+}

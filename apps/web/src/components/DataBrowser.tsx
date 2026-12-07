@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { accessIssues, accessMessage, collectionIssue } from "../lib/accessIssues";
 import type { components } from "../lib/api/dataserver-schema";
@@ -20,25 +20,42 @@ import {
   readCollectionPreference,
   writeCollectionPlace,
   writeCollectionPreference,
+  type CollectionPlace,
   type DataCollection,
 } from "../lib/collectionNavigation";
+import { fieldSiteId } from "../lib/fieldPath";
 import {
   channelLabelsMatch,
   imageAxisSize,
   imageChannelLabels,
 } from "../lib/imageSummary";
 import {
+  METADATA_ONLY_LABEL,
+  NO_MOA_CLASS_LABEL,
+  canonicalWellAddress,
+  compoundDoseChoices,
+  compoundDoseLabel,
   doseLabel,
-  findWellMetadata,
+  hasOperaAnnotations,
   metadataLabels,
+  operaPlateLabel,
   type PlateMetadata,
 } from "../lib/plateMetadata";
+import {
+  EMPTY_TREATMENT_FILTERS,
+  hasTreatmentFilters,
+  treatmentWellMatcher,
+} from "../lib/treatmentFilters";
+import { plateWellUnion, type PlateWellCoordinate } from "../lib/plateWells";
 import { viewerQueryHref, writeViewerLink } from "../lib/viewerLink";
 import PlateMetadataPanel from "./PlateMetadataPanel";
 import PlateGrid, {
   plateGridKey,
   type PlateGridWell,
 } from "./PlateGrid";
+import SiteSelector from "./SiteSelector";
+import TreatmentFilters from "./TreatmentFilters";
+import WellFilterPanel from "./WellFilterPanel";
 
 type Dataset = components["schemas"]["DatasetRecord"];
 type Entry = components["schemas"]["FilesystemEntry"];
@@ -55,16 +72,35 @@ type WellSelection = {
   fields: Field[];
   fieldPath: string;
   channelLabels: string[];
+  opera: boolean;
   timepointCount: number;
 };
+type RestoredWell = { selection: WellSelection | null; inspectedWell?: string };
 type ViewerSource = {
   datasetId: string;
   imagePath: string;
 };
-type FocusedGridWell = { datasetId: string; path: string };
+type FocusedGridWell = { datasetId: string; address: string };
 type WellHighlightMode = "gene" | "control";
+type BusyAction = "plate" | "other";
 
 const MAX_COMPARISON_SOURCES = 4;
+type RememberedTrayWell = Pick<WellSelection, "datasetId" | "path" | "fieldPath">;
+
+function wellFocus(datasetId: string, path: string): FocusedGridWell {
+  return { datasetId, address: canonicalWellAddress(path) ?? path };
+}
+
+function readTrayHistory(): RememberedTrayWell[] {
+  const entries: unknown = window.history.state?.timedComparisonTray;
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((entry: unknown): entry is RememberedTrayWell =>
+    entry != null && typeof entry === "object" &&
+    "datasetId" in entry && typeof entry.datasetId === "string" &&
+    "path" in entry && typeof entry.path === "string" &&
+    "fieldPath" in entry && typeof entry.fieldPath === "string",
+  ).slice(0, MAX_COMPARISON_SOURCES);
+}
 
 const metadataColors = [
   "#3b82a0",
@@ -78,6 +114,25 @@ const metadataColors = [
 function imageFromSummary(summary: Summary | null) {
   if (!summary) return null;
   return summary.kind === "image" ? summary : (summary.first_image ?? null);
+}
+
+function datasetHeadingName(dataset: Dataset, summary: Summary, collectionOpen: boolean): string {
+  const basename = dataset.path.split(/[\\/]/).at(-1);
+  if (summary.kind === "plate" && summary.first_image?.auto_contrast && basename?.startsWith("KURA_")) {
+    const alias = operaPlateLabel(collectionEntryName(basename).slice("KURA_".length));
+    if (alias) return dataset.name === basename ? alias : dataset.name;
+  }
+  return collectionOpen ? collectionEntryName(dataset.name) : dataset.name;
+}
+
+async function loadDatasetSummary(datasetId: string): Promise<Summary> {
+  const result = await dataServerClient.GET("/api/datasets/{dataset_id}/summary", {
+    params: { path: { dataset_id: datasetId } },
+  });
+  if (!result.data) {
+    throw new Error(apiErrorMessage(result.error, "Could not load dataset summary"));
+  }
+  return result.data;
 }
 
 function pluralizeFilterLabel(label: string): string {
@@ -127,9 +182,11 @@ function ComparisonTray({
 }) {
   if (wells.length === 0) return null;
   const singleTimepoint = wells.every((well) => well.timepointCount <= 1);
+  // Opera's selected field headers are checked by Viewer. The plate summary
+  // carries only the first image's channel order.
   const channelMismatch = wells
     .slice(1)
-    .some((well) =>
+    .some((well) => !(wells[0].opera && well.opera) &&
       !channelLabelsMatch(wells[0].channelLabels, well.channelLabels),
     );
   return (
@@ -169,10 +226,21 @@ function ComparisonTray({
               <span className="comparison-index" aria-hidden="true">
                 {"ABCD"[index]}
               </span>
-              <span className="comparison-source-identity">
+              <div className="comparison-source-identity">
                 <strong>{well.datasetName}</strong>
-                <small>{well.path}</small>
-              </span>
+                <div className="comparison-source-facts">
+                  <small>{well.path}</small>
+                  <SiteSelector
+                    fields={well.fields}
+                    value={well.fieldPath}
+                    label={`Site for ${well.datasetName} ${well.path}`}
+                    pane={"ABCD"[index]}
+                    well={well.path}
+                    disabled={busy}
+                    onChange={(path) => onSelectField(well.datasetId, well.path, path)}
+                  />
+                </div>
+              </div>
               <button
                 type="button"
                 className="text-button"
@@ -185,26 +253,6 @@ function ComparisonTray({
                 Remove
               </button>
             </div>
-            <label>
-              <span>Site</span>
-              <select
-                aria-label={"Site for " + well.datasetName + " " + well.path}
-                value={well.fieldPath}
-                disabled={busy}
-                onChange={(event) =>
-                  onSelectField(well.datasetId, well.path, event.target.value)
-                }
-              >
-                {well.fields.map((field, fieldIndex) => (
-                  <option key={field.path} value={field.path}>
-                    Site {fieldIndex + 1}
-                    {field.acquisition != null
-                      ? " · acquisition " + String(field.acquisition)
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
         ))}
       </div>
@@ -302,13 +350,17 @@ export default function DataBrowser() {
   const [compoundFilter, setCompoundFilter] = useState("");
   const [moaFilter, setMoaFilter] = useState("");
   const [wellKind, setWellKind] = useState<"all" | "treatment" | "control">("all");
+  const [treatmentFilters, setTreatmentFilters] = useState(EMPTY_TREATMENT_FILTERS);
   const [entryFilter, setEntryFilter] = useState("");
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<BusyAction | null>(null);
+  const latestAction = useRef(0);
+  const busy = busyAction != null;
 
   const activeCollection =
     collections.find((collection) => collection.id === activeCollectionId) ?? null;
+  const isTimedCollection = activeCollection?.id === "timed";
   const currentPath = breadcrumbs.at(-1)?.path ?? null;
 
   const loadListing = useCallback(async (path: string | null) => {
@@ -334,7 +386,7 @@ export default function DataBrowser() {
   useEffect(() => {
     let active = true;
     async function load() {
-      setBusy(true);
+      setBusyAction("other");
       try {
         const [profilesResult, sessionResult, linked] = await Promise.all([
           connectorClient.GET("/connector/profiles"),
@@ -416,22 +468,28 @@ export default function DataBrowser() {
                 dataset.id === datasetId &&
                 pathIsInCollection(dataset.path, canonicalCollectionPath ?? collection.path),
             ) ?? null;
-          window.history.replaceState(
-            window.history.state,
-            "",
-            dataSelectionHref(collection.id, reopened?.id ?? null),
-          );
+          replaceDataUrl(collection.id, reopened?.id ?? null);
           if (reopened) {
-            const rememberedWellPath =
+            const restorePlace =
               rememberedPlace?.datasetId === reopened.id
-                ? rememberedPlace.wellPath
+                ? rememberedPlace
                 : null;
             try {
-              const restoredWellPath = await selectDataset(
+              const history = readTrayHistory();
+              const restored = await selectDataset(
                 reopened,
-                rememberedWellPath,
                 collection,
+                restorePlace,
+                null,
+                () => active,
               );
+              if (!active) return;
+              if (history.length > 0) {
+                await restoreComparisonTray(
+                  history, linked, canonicalCollectionPath ?? collection.path, collection,
+                  restored?.selection ?? null,
+                );
+              }
               if (nextProfileId) {
                 writeCollectionPlace(
                   window.localStorage,
@@ -439,7 +497,9 @@ export default function DataBrowser() {
                   collection.id,
                   {
                     datasetId: reopened.id,
-                    wellPath: restoredWellPath,
+                    wellPath: restored?.selection?.path ?? null,
+                    fieldPath: restored?.selection?.fieldPath,
+                    inspectedWell: restored?.inspectedWell,
                   },
                 );
               }
@@ -465,7 +525,7 @@ export default function DataBrowser() {
             );
           }
         } else if (linked.length > 0) {
-          await selectDataset(linked[0]);
+          await selectDataset(linked[0], null, null, null, () => active);
         }
       } catch (reason) {
         if (active) {
@@ -473,7 +533,7 @@ export default function DataBrowser() {
         }
       } finally {
         if (active) {
-          setBusy(false);
+          setBusyAction(null);
           setInitialized(true);
         }
       }
@@ -484,15 +544,26 @@ export default function DataBrowser() {
     };
   }, [loadDatasets, loadListing]);
 
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
+  useEffect(() => {
+    if (!initialized || !activeCollectionId) return;
+    const entries = selectedWells.map(({ datasetId, path, fieldPath }) => ({ datasetId, path, fieldPath }));
+    window.history.replaceState({ ...window.history.state, timedComparisonTray: entries }, "");
+  }, [activeCollectionId, initialized, selectedWells]);
+
+  async function run(
+    action: (isCurrent: () => boolean) => Promise<void>,
+    kind: BusyAction = "other",
+  ) {
+    const request = ++latestAction.current;
+    const isCurrent = () => latestAction.current === request;
+    setBusyAction(kind);
     setError("");
     try {
-      await action();
+      await action(isCurrent);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusyAction(null);
     }
   }
 
@@ -500,10 +571,12 @@ export default function DataBrowser() {
     collectionId: string | null,
     datasetId: string | null = null,
   ) {
+    const url = new URL(dataSelectionHref(collectionId, datasetId), window.location.href);
+    // Keep the served pathname so a Back navigation can reuse this entry's state.
     window.history.replaceState(
       window.history.state,
       "",
-      dataSelectionHref(collectionId, datasetId),
+      window.location.pathname + url.search,
     );
   }
 
@@ -513,18 +586,16 @@ export default function DataBrowser() {
     setMetadata(null);
     setFocusedGridWell(null);
     setWellHighlightMode(null);
-    setCompoundFilter("");
-    setMoaFilter("");
-    setWellKind("all");
+    clearMetadataFilters();
   }
 
-  function rememberPlace(datasetId: string, wellPath: string | null) {
+  function rememberPlace(datasetId: string, well: WellSelection | null, inspectedWell?: string) {
     if (!profileId || !activeCollection) return;
     writeCollectionPlace(
       window.localStorage,
       profileId,
       activeCollection.id,
-      { datasetId, wellPath },
+      { datasetId, wellPath: well?.path ?? null, fieldPath: well?.fieldPath, inspectedWell },
     );
   }
 
@@ -537,20 +608,13 @@ export default function DataBrowser() {
     );
   }
 
-  function currentDatasetWellPath(): string | null {
+  function currentDatasetWell(): WellSelection | null {
     if (!selected) return null;
-    if (
-      focusedGridWell?.datasetId === selected.id &&
-      selectedWells.some(
-        (well) =>
-          well.datasetId === selected.id && well.path === focusedGridWell.path,
-      )
-    ) {
-      return focusedGridWell.path;
-    }
-    return (
-      selectedWells.find((well) => well.datasetId === selected.id)?.path ?? null
-    );
+    const wells = selectedWells.filter((well) => well.datasetId === selected.id);
+    const focused = focusedGridWell?.datasetId === selected.id
+      ? wells.find((well) => canonicalWellAddress(well.path) === focusedGridWell.address)
+      : null;
+    return focused ?? wells[0] ?? null;
   }
 
   async function browse(entry: Entry) {
@@ -577,16 +641,12 @@ export default function DataBrowser() {
   }
 
   async function link(entry: Entry) {
-    await run(async () => {
-      const restoreWellPath = collectionCarriesWellBetweenPlates(
+    await run(async (isCurrent) => {
+      const carrySource = collectionCarriesWellBetweenPlates(
         activeCollection?.id,
       )
-        ? currentDatasetWellPath()
+        ? currentDatasetWell()
         : null;
-      const carrySource =
-        selected && restoreWellPath
-          ? { datasetId: selected.id, path: restoreWellPath }
-          : null;
       const result = await dataServerClient.POST("/api/datasets", {
         headers: webClientHeaders,
         body: { path: entry.path },
@@ -595,15 +655,17 @@ export default function DataBrowser() {
         throw new Error(apiErrorMessage(result.error, "Could not link dataset"));
       }
       await loadDatasets();
-      const restoredWellPath = await selectDataset(
+      setBusyAction("plate");
+      const restored = await selectDataset(
         result.data,
-        restoreWellPath,
         activeCollection,
+        null,
         carrySource,
+        isCurrent,
       );
-      if (activeCollection) {
+      if (activeCollection && isCurrent()) {
         replaceDataUrl(activeCollection.id, result.data.id);
-        rememberPlace(result.data.id, restoredWellPath);
+        rememberPlace(result.data.id, restored?.selection ?? null, restored?.inspectedWell);
       }
     });
   }
@@ -650,77 +712,81 @@ export default function DataBrowser() {
   }
 
   async function chooseDataset(dataset: Dataset) {
-    await run(async () => {
-      const restoreWellPath = collectionCarriesWellBetweenPlates(
+    await run(async (isCurrent) => {
+      const carrySource = collectionCarriesWellBetweenPlates(
         activeCollection?.id,
       )
-        ? currentDatasetWellPath()
+        ? currentDatasetWell()
         : null;
-      const carrySource =
-        selected && restoreWellPath
-          ? { datasetId: selected.id, path: restoreWellPath }
-          : null;
-      const restoredWellPath = await selectDataset(
+      const restored = await selectDataset(
         dataset,
-        restoreWellPath,
         activeCollection,
+        null,
         carrySource,
+        isCurrent,
       );
-      if (activeCollection) {
+      if (activeCollection && isCurrent()) {
         replaceDataUrl(activeCollection.id, dataset.id);
-        rememberPlace(dataset.id, restoredWellPath);
+        rememberPlace(dataset.id, restored?.selection ?? null, restored?.inspectedWell);
       }
-    });
+    }, "plate");
   }
 
   async function selectDataset(
     dataset: Dataset,
-    restoreWellPath: string | null = null,
     collection: DataCollection | null = activeCollection,
-    carrySource: FocusedGridWell | null = null,
-  ): Promise<string | null> {
-    const [summaryResult, metadataResult] = await Promise.all([
-      dataServerClient.GET("/api/datasets/{dataset_id}/summary", {
-        params: { path: { dataset_id: dataset.id } },
-      }),
+    restorePlace: CollectionPlace | null = null,
+    carrySource: WellSelection | null = null,
+    isCurrent = () => true,
+  ): Promise<RestoredWell | null> {
+    const [datasetSummary, metadataResult] = await Promise.all([
+      loadDatasetSummary(dataset.id),
       dataServerClient.GET("/api/datasets/{dataset_id}/metadata", {
         params: { path: { dataset_id: dataset.id } },
       }),
     ]);
-    if (!summaryResult.data) {
-      throw new Error(
-        apiErrorMessage(summaryResult.error, "Could not load dataset summary"),
-      );
-    }
+    if (!isCurrent()) return null;
     if (!metadataResult.data && metadataResult.response.status !== 404) {
-      throw new Error(
-        apiErrorMessage(metadataResult.error, "Could not load plate metadata"),
-      );
+      setError(apiErrorMessage(metadataResult.error, "Could not load plate metadata"));
     }
     setSelected(dataset);
-    setSummary(summaryResult.data);
+    setSummary(datasetSummary);
     setMetadata(metadataResult.data ?? null);
-    setCompoundFilter("");
-    setMoaFilter("");
-    setWellKind("all");
+    clearMetadataFilters();
 
-    if (
-      !restoreWellPath ||
-      summaryResult.data.kind !== "plate" ||
-      !summaryResult.data.wells.some((well) => well.path === restoreWellPath)
-    ) {
-      setFocusedGridWell(null);
-      setWellHighlightMode(null);
-      return null;
+    const inspectedCoordinate = restorePlace?.inspectedWell && datasetSummary.kind === "plate"
+      ? plateWellUnion(datasetSummary, metadataResult.data?.wells ?? []).byAddress.get(restorePlace.inspectedWell)
+      : undefined;
+    const inspectedWell = inspectedCoordinate?.hasImages === false ? inspectedCoordinate.address : undefined;
+
+    function restoreFocus(selection: WellSelection | null): RestoredWell {
+      const path = inspectedWell ?? selection?.path;
+      setFocusedGridWell(path ? wellFocus(dataset.id, path) : null);
+      return { selection, inspectedWell };
     }
+
+    const priorPath = restorePlace?.wellPath ?? carrySource?.path;
+    const priorAddress = priorPath ? canonicalWellAddress(priorPath) : undefined;
+    const restoreWell = priorPath && datasetSummary.kind === "plate"
+      ? datasetSummary.wells.find((well) => well.path === priorPath || (
+        priorAddress != null && canonicalWellAddress(well.row + well.column) === priorAddress
+      ))
+      : undefined;
+    if (!restoreWell) {
+      const inTray = datasetSummary.kind === "plate"
+        ? selectedWells.find((well) => (
+          well.datasetId === dataset.id && datasetSummary.wells.some((image) => image.path === well.path)
+        ))
+        : undefined;
+      setWellHighlightMode(null);
+      return restoreFocus(inTray ?? null);
+    }
+    const restoreWellPath = restoreWell.path;
     const existing = selectedWells.find(
       (well) =>
         well.datasetId === dataset.id && well.path === restoreWellPath,
     );
-    if (existing) {
-      setFocusedGridWell({ datasetId: dataset.id, path: restoreWellPath });
-      return restoreWellPath;
-    }
+    if (existing) return restoreFocus(existing);
     if (
       selectedWells.length >= MAX_COMPARISON_SOURCES &&
       (!carrySource ||
@@ -730,36 +796,69 @@ export default function DataBrowser() {
             well.path === carrySource.path,
         ))
     ) {
-      setFocusedGridWell(null);
       setWellHighlightMode(null);
-      return null;
+      return restoreFocus(null);
     }
     try {
+      const carriedField = carrySource?.fields.find((field) => field.path === carrySource.fieldPath);
       const restored = await loadWellSelection(
         dataset,
-        summaryResult.data,
+        datasetSummary,
         restoreWellPath,
         collection,
+        restorePlace?.fieldPath,
+        carriedField ? fieldSiteId(carriedField) : undefined,
       );
-      const nextSelections = carrySelectionAcrossDatasets(
+      if (!isCurrent()) return null;
+      const nextSelections = restored && carrySelectionAcrossDatasets(
         selectedWells,
         restored,
         carrySource,
         MAX_COMPARISON_SOURCES,
       );
       if (!nextSelections) {
-        setFocusedGridWell(null);
         setWellHighlightMode(null);
-        return null;
+        return restoreFocus(null);
       }
       setSelectedWells(nextSelections);
-      setFocusedGridWell({ datasetId: dataset.id, path: restoreWellPath });
-      return restoreWellPath;
+      return restoreFocus(restored);
     } catch {
-      setFocusedGridWell(null);
+      if (!isCurrent()) return null;
       setWellHighlightMode(null);
-      return null;
+      return restoreFocus(null);
     }
+  }
+
+  async function restoreComparisonTray(
+    entries: RememberedTrayWell[],
+    linked: Dataset[],
+    rootPath: string,
+    collection: DataCollection,
+    restored: WellSelection | null,
+  ) {
+    const summaries = new Map<string, Promise<Summary>>();
+    const results = await Promise.allSettled(entries.map(async (entry) => {
+      if (restored?.datasetId === entry.datasetId && restored.path === entry.path) {
+        const field = restored.fields.find((candidate) => candidate.path === entry.fieldPath);
+        return field ? { ...restored, fieldPath: field.path } : restored;
+      }
+      const dataset = linked.find((candidate) => candidate.id === entry.datasetId);
+      if (!dataset || !pathIsInCollection(dataset.path, rootPath)) return null;
+      let summary = summaries.get(dataset.id);
+      if (!summary) {
+        summary = loadDatasetSummary(dataset.id);
+        summaries.set(dataset.id, summary);
+      }
+      const plate = await summary;
+      if (plate.kind !== "plate" || !plate.wells.some((well) => well.path === entry.path)) {
+        return null;
+      }
+      return loadWellSelection(dataset, plate, entry.path, collection, entry.fieldPath);
+    }));
+    const wells = results.flatMap((result) =>
+      result.status === "fulfilled" && result.value ? [result.value] : [],
+    );
+    if (wells.length) setSelectedWells(wells);
   }
 
   async function loadWellSelection(
@@ -767,7 +866,9 @@ export default function DataBrowser() {
     datasetSummary: Summary,
     wellPath: string,
     collection: DataCollection | null,
-  ): Promise<WellSelection> {
+    restoreFieldPath?: string,
+    carriedSite?: string,
+  ): Promise<WellSelection | null> {
     const selectedImage = imageFromSummary(datasetSummary);
     const channelLabels = selectedImage ? imageChannelLabels(selectedImage) : [];
     const timepointCount = selectedImage
@@ -785,52 +886,51 @@ export default function DataBrowser() {
       throw new Error(apiErrorMessage(result.error, "Could not load well fields"));
     }
     const fields = result.data.fields;
+    const field = fields.find((candidate) => candidate.path === restoreFieldPath)
+      ?? (carriedSite == null ? undefined : fields.find((candidate) => fieldSiteId(candidate) === carriedSite))
+      ?? fields.find((candidate) => candidate.x_um === 0 && candidate.y_um === 0)
+      ?? fields[0];
+    if (!field) return null;
     return {
       datasetId: dataset.id,
       datasetName: dataset.name,
       collectionId: collection?.id ?? null,
       path: wellPath,
       fields,
-      fieldPath: fields[0]?.path ?? "",
+      fieldPath: field.path,
       channelLabels,
+      opera: selectedImage?.auto_contrast === true,
       timepointCount,
     };
   }
 
-  async function toggleWell(wellPath: string) {
+  async function toggleWell(coordinate: PlateWellCoordinate) {
     if (!selected || !summary) return;
+    const image = coordinate.image;
+    if (!image) {
+      setFocusedGridWell(wellFocus(selected.id, coordinate.address));
+      rememberPlace(selected.id, currentDatasetWell(), coordinate.address);
+      return;
+    }
+    const wellPath = image.path;
     if (
       selectedWells.some(
         (well) => well.datasetId === selected.id && well.path === wellPath,
       )
     ) {
-      const remaining = selectedWells.filter(
-        (well) => well.datasetId !== selected.id || well.path !== wellPath,
-      );
-      setSelectedWells(remaining);
-      if (
-        focusedGridWell?.datasetId === selected.id &&
-        focusedGridWell.path === wellPath
-      ) {
-        const fallback = [...remaining]
-          .reverse()
-          .find((well) => well.datasetId === selected.id);
-        setFocusedGridWell(
-          fallback ? { datasetId: fallback.datasetId, path: fallback.path } : null,
-        );
-        if (!fallback) setWellHighlightMode(null);
-        rememberPlace(selected.id, fallback?.path ?? null);
-      }
+      removeWell(selected.id, wellPath);
       return;
     }
     if (selectedWells.length >= MAX_COMPARISON_SOURCES) return;
-    await run(async () => {
+    setFocusedGridWell({ datasetId: selected.id, address: coordinate.address });
+    await run(async (isCurrent) => {
       const selection = await loadWellSelection(
         selected,
         summary,
         wellPath,
         activeCollection,
       );
+      if (!selection || !isCurrent()) return;
       setSelectedWells((current) => {
         if (
           current.length >= MAX_COMPARISON_SOURCES ||
@@ -842,12 +942,15 @@ export default function DataBrowser() {
         }
         return [...current, selection];
       });
-      setFocusedGridWell({ datasetId: selected.id, path: wellPath });
-      rememberPlace(selected.id, wellPath);
+      rememberPlace(selected.id, selection);
     });
   }
 
   function selectField(datasetId: string, wellPath: string, fieldPath: string) {
+    const focused = currentDatasetWell();
+    if (focused?.datasetId === datasetId && focused.path === wellPath) {
+      rememberPlace(datasetId, { ...focused, fieldPath }, inspectedMetadataWell);
+    }
     setSelectedWells((current) =>
       current.map((well) =>
         well.datasetId === datasetId && well.path === wellPath
@@ -864,63 +967,56 @@ export default function DataBrowser() {
     setSelectedWells(remaining);
     if (
       focusedGridWell?.datasetId === datasetId &&
-      focusedGridWell.path === wellPath
+      focusedGridWell.address === wellFocus(datasetId, wellPath).address
     ) {
       const fallback = [...remaining]
         .reverse()
         .find((well) => well.datasetId === datasetId);
       setFocusedGridWell(
-        fallback ? { datasetId: fallback.datasetId, path: fallback.path } : null,
+        fallback ? wellFocus(fallback.datasetId, fallback.path) : null,
       );
       if (!fallback) setWellHighlightMode(null);
       if (selected?.id === datasetId) {
-        rememberPlace(datasetId, fallback?.path ?? null);
+        rememberPlace(datasetId, fallback ?? null);
       }
+    } else if (inspectedMetadataWell && selected?.id === datasetId) {
+      const fallback = remaining.find((well) => well.datasetId === datasetId);
+      rememberPlace(datasetId, fallback ?? null, inspectedMetadataWell);
     }
   }
 
   function clearSelectedWells() {
     setSelectedWells([]);
-    setFocusedGridWell(null);
+    if (!inspectedMetadataWell) setFocusedGridWell(null);
     setWellHighlightMode(null);
     if (selected && activeCollection) {
-      rememberPlace(selected.id, null);
+      rememberPlace(selected.id, null, inspectedMetadataWell);
     }
   }
 
-  const metadataByWell = useMemo(
-    () =>
-      new Map(
-        (metadata?.wells ?? []).map((well) => [well.well.toUpperCase(), well]),
-      ),
-    [metadata],
+  const plate = useMemo(
+    () => plateWellUnion(summary?.kind === "plate" ? summary : null, metadata?.wells ?? []),
+    [summary, metadata],
   );
+  const metadataOnlyCount = Array.from(plate.byAddress.values()).filter((well) => !well.hasImages).length;
   const labels = metadataLabels(metadata);
-  const focusedWellPath =
-    selected &&
-    focusedGridWell?.datasetId === selected.id &&
-    selectedWells.some(
-      (well) =>
-        well.datasetId === focusedGridWell.datasetId &&
-        well.path === focusedGridWell.path,
-    )
-      ? focusedGridWell.path
-      : selectedWells.find((well) => well.datasetId === selected?.id)?.path;
-  const focusedWellMetadata = findWellMetadata(metadata, focusedWellPath);
+  const focusedCoordinate = focusedGridWell && focusedGridWell.datasetId === selected?.id
+    ? plate.byAddress.get(focusedGridWell.address)
+    : undefined;
+  const inspectedMetadataWell = focusedCoordinate?.hasImages === false ? focusedCoordinate.address : undefined;
+  const focusedWellPath = focusedCoordinate?.address;
+  const focusedWellMetadata = focusedCoordinate?.annotation;
+  const opera = hasOperaAnnotations(metadata);
+  const useTreatmentFinder = metadata?.available && Boolean(metadata.wells?.length) &&
+    (opera || !metadata.labels);
+  const hasUnreportedMoa = opera && (metadata?.wells ?? []).some(
+    (well) => well.is_control === false && !well.moa?.trim(),
+  );
 
-  const compoundOptions = useMemo(() => {
-    const compounds = new Map<string, Set<number>>();
-    for (const well of metadata?.wells ?? []) {
-      if (!well.compound || well.is_control) continue;
-      const doses = compounds.get(well.compound) ?? new Set<number>();
-      if (well.dose_um != null) doses.add(well.dose_um);
-      compounds.set(well.compound, doses);
-    }
-    return Array.from(compounds, ([compound, doses]) => ({
-      compound,
-      doses: Array.from(doses).sort((left, right) => left - right),
-    })).sort((left, right) => left.compound.localeCompare(right.compound));
-  }, [metadata]);
+  const compoundOptions = useMemo(
+    () => metadata?.labels && !opera ? compoundDoseChoices(metadata.wells ?? []) : [],
+    [metadata, opera],
+  );
 
   const moaOptions = useMemo(
     () =>
@@ -946,30 +1042,36 @@ export default function DataBrowser() {
     [metadata?.category_colors, moaOptions],
   );
 
-  const filtersActive =
-    compoundFilter !== "" || moaFilter !== "" || wellKind !== "all";
+  const filtersActive = useTreatmentFinder
+    ? hasTreatmentFilters(treatmentFilters)
+    : compoundFilter !== "" || moaFilter !== "" || wellKind !== "all";
+  const matchesTreatment = useMemo(() => treatmentWellMatcher(metadata, treatmentFilters), [metadata, treatmentFilters]);
   const wellHighlightsActive = wellHighlightMode !== null;
 
   function clearMetadataFilters() {
     setCompoundFilter("");
     setMoaFilter("");
     setWellKind("all");
+    setTreatmentFilters(EMPTY_TREATMENT_FILTERS);
   }
 
-  const plateGridWells = useMemo(() => {
-    const result = new Map<string, PlateGridWell>();
-    if (!summary || summary.kind !== "plate" || !selected) return result;
-    for (const well of summary.wells) {
-      const wellMetadata = metadataByWell.get(
-        well.row.toUpperCase() + String(well.column).padStart(2, "0"),
-      );
-      const matchesMetadataFilters = Boolean(
-        wellMetadata &&
-          (!compoundFilter || wellMetadata.compound === compoundFilter) &&
-          (!moaFilter || wellMetadata.moa === moaFilter) &&
-          (wellKind !== "control" || wellMetadata.is_control) &&
-          (wellKind !== "treatment" || !wellMetadata.is_control),
-      );
+  const gridWells = useMemo(() => {
+    const gridWells = new Map<string, PlateGridWell>();
+    if (!selected) return gridWells;
+    const trayPaths = new Set(
+      selectedWells.filter((well) => well.datasetId === selected.id).map((well) => well.path),
+    );
+    for (const coordinate of plate.byAddress.values()) {
+      const { address, row, column, image, hasImages, annotation: wellMetadata } = coordinate;
+      const matchesMetadataFilters = !filtersActive || (useTreatmentFinder
+        ? matchesTreatment(wellMetadata)
+        : Boolean(
+          wellMetadata &&
+            (!compoundFilter || wellMetadata.compound === compoundFilter) &&
+            (!moaFilter || wellMetadata.moa === moaFilter) &&
+            (wellKind !== "control" || wellMetadata.is_control === true) &&
+            (wellKind !== "treatment" || wellMetadata.is_control === false),
+        ));
       const matchesWellHighlight =
         wellHighlightMode === "gene"
           ? Boolean(
@@ -980,10 +1082,7 @@ export default function DataBrowser() {
             ? Boolean(wellMetadata?.is_control)
             : true;
       const matches = matchesMetadataFilters && matchesWellHighlight;
-      const selectedIndex = selectedWells.findIndex(
-        (selection) =>
-          selection.datasetId === selected.id && selection.path === well.path,
-      );
+      const inTray = image != null && trayPaths.has(image.path);
       const color = wellMetadata?.is_control
         ? "#7b8490"
         : wellMetadata?.moa
@@ -992,40 +1091,50 @@ export default function DataBrowser() {
       const description = wellMetadata
         ? [
             wellMetadata.compound,
-            wellMetadata.dose_um == null ? null : doseLabel(wellMetadata.dose_um),
-            wellMetadata.is_control ? labels.control : wellMetadata.moa,
+            wellMetadata.dose_um == null ? null : doseLabel(wellMetadata.dose_um, opera),
+            wellMetadata.is_control
+              ? labels.control
+              : wellMetadata.moa || (opera && wellMetadata.is_control === false ? NO_MOA_CLASS_LABEL : null),
+            hasImages ? null : METADATA_ONLY_LABEL,
           ]
             .filter(Boolean)
             .join(" \u00b7 ")
         : undefined;
-      result.set(plateGridKey(well.row, well.column), {
-        id: well.path,
-        row: well.row,
-        column: well.column,
+      gridWells.set(plateGridKey(row, column), {
+        id: address,
+        address,
+        row,
+        column,
         color,
-        selected: selectedIndex >= 0,
-        control: wellMetadata?.is_control,
+        selected: inTray,
+        inspected: focusedCoordinate?.address === address,
+        hasImages,
+        matches,
+        control: wellMetadata?.is_control ?? undefined,
         highlighted: (filtersActive || wellHighlightsActive) && matches,
         dimmed: (filtersActive || wellHighlightsActive) && !matches,
         disabled:
           busy ||
-          (selectedWells.length >= MAX_COMPARISON_SOURCES && selectedIndex < 0),
+          (hasImages && selectedWells.length >= MAX_COMPARISON_SOURCES && !inTray),
         title: description,
       });
     }
-    return result;
+    return gridWells;
   }, [
     busy,
     compoundFilter,
     filtersActive,
+    focusedCoordinate?.address,
     focusedWellMetadata?.compound,
     labels.control,
-    metadataByWell,
+    matchesTreatment,
     moaColors,
     moaFilter,
+    opera,
+    plate,
     selected,
     selectedWells,
-    summary,
+    useTreatmentFinder,
     wellHighlightMode,
     wellHighlightsActive,
     wellKind,
@@ -1157,18 +1266,20 @@ export default function DataBrowser() {
                     ? collectionEntryName(entry.name)
                     : entry.name}
                 </strong>
-                <span className="entry-kind">
-                  {activeCollection && entry.detail
-                    ? entry.detail
-                    : entry.ome_zarr
-                    ? "OME-Zarr " +
-                      entry.ome_zarr.kind +
-                      " · " +
-                      entry.ome_zarr.version +
-                      " · Zarr v" +
-                      String(entry.ome_zarr.zarr_format)
-                    : entry.kind}
-                </span>
+                {(!isTimedCollection || entry.ome_zarr?.kind !== "plate") && (
+                  <span className="entry-kind">
+                    {activeCollection && entry.detail
+                      ? entry.detail
+                      : entry.ome_zarr
+                      ? "OME-Zarr " +
+                        entry.ome_zarr.kind +
+                        " · " +
+                        entry.ome_zarr.version +
+                        " · Zarr v" +
+                        String(entry.ome_zarr.zarr_format)
+                      : entry.kind}
+                  </span>
+                )}
               </div>
               {entry.ome_zarr &&
               (entry.ome_zarr.kind === "plate" ||
@@ -1218,16 +1329,18 @@ export default function DataBrowser() {
                 <button
                   type="button"
                   className="text-button dataset-name"
-                  disabled={busy}
+                  disabled={busyAction === "other"}
                   onClick={() => void chooseDataset(dataset)}
                 >
                   {activeCollection
                     ? collectionEntryName(dataset.name)
                     : dataset.name}
                 </button>
-                <span className="entry-kind">
-                  {dataset.ome_zarr.kind} · OME-Zarr {dataset.ome_zarr.version}
-                </span>
+                {(!isTimedCollection || dataset.ome_zarr.kind !== "plate") && (
+                  <span className="entry-kind">
+                    {dataset.ome_zarr.kind} · OME-Zarr {dataset.ome_zarr.version}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="danger-link"
@@ -1248,9 +1361,7 @@ export default function DataBrowser() {
             <div>
               <p className="eyebrow">{summary.kind}</p>
               <h2 id="summary-heading">
-                {activeCollection
-                  ? collectionEntryName(selected.name)
-                  : selected.name}
+                {datasetHeadingName(selected, summary, activeCollection != null)}
               </h2>
             </div>
             {summary.kind === "image" && (
@@ -1292,80 +1403,71 @@ export default function DataBrowser() {
             )}
             {summary.kind === "plate" && (
               <>
+                {summary.physical_layout && metadataOnlyCount > 0 && (
+                  <div>
+                    <dt>Annotated wells</dt>
+                    <dd>{metadata?.wells?.length ?? 0}</dd>
+                  </div>
+                )}
                 <div>
-                  <dt>Wells</dt>
-                  <dd>{summary.wells.length}</dd>
+                  <dt>{summary.physical_layout ? "Imaged wells" : "Wells"}</dt>
+                  <dd>{summary.physical_layout ? plate.byAddress.size - metadataOnlyCount : plate.byAddress.size}</dd>
                 </div>
-                <div>
-                  <dt>Acquisitions</dt>
-                  <dd>{summary.acquisitions.length || "Not specified"}</dd>
-                </div>
+                {summary.physical_layout && metadataOnlyCount > 0 && (
+                  <div>
+                    <dt>{METADATA_ONLY_LABEL}</dt>
+                    <dd>{metadataOnlyCount}</dd>
+                  </div>
+                )}
+                {(!summary.physical_layout || summary.acquisitions.length > 0) && (
+                  <div>
+                    <dt>Acquisitions</dt>
+                    <dd>{summary.acquisitions.length || "Not specified"}</dd>
+                  </div>
+                )}
               </>
             )}
           </dl>
 
           {summary.kind === "plate" && (
             <>
-              {metadata?.available && (
-                <div className="metadata-filter-panel stack">
-                  <div className="section-heading">
-                    <div>
-                      <p className="eyebrow">Well highlighting</p>
-                      <h3>
-                        {metadata.labels
-                          ? "Find " + pluralizeFilterLabel(labels.compound)
-                          : "Find treatments"}
-                      </h3>
-                    </div>
-                    {filtersActive && (
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={clearMetadataFilters}
-                      >
-                        Clear filters
-                      </button>
-                    )}
-                  </div>
+              {useTreatmentFinder && metadata ? (
+                <TreatmentFilters
+                  key={selected.id}
+                  metadata={metadata}
+                  filters={treatmentFilters}
+                  onChange={setTreatmentFilters}
+                />
+              ) : metadata?.available && metadata.labels && (
+                <WellFilterPanel
+                  title={"Find " + pluralizeFilterLabel(labels.compound)}
+                  eyebrow="Well highlighting"
+                  onClear={filtersActive ? clearMetadataFilters : undefined}
+                >
                   <div className="metadata-filters">
                     <label>
-                      <span>
-                        {metadata.labels ? labels.compound : "Compound and dose"}
-                      </span>
+                      <span>{labels.compound}</span>
                       <select
                         data-testid="compound-filter"
                         value={compoundFilter}
                         onChange={(event) => setCompoundFilter(event.target.value)}
                       >
-                        <option value="">
-                          {metadata.labels
-                            ? "All " + pluralizeFilterLabel(labels.compound)
-                            : "All compounds"}
-                        </option>
+                        <option value="">All {pluralizeFilterLabel(labels.compound)}</option>
                         {compoundOptions.map(({ compound, doses }) => (
                           <option key={compound} value={compound}>
-                            {compound}
-                            {doses.length > 0
-                              ? " \u00b7 " + doses.map(doseLabel).join(", ")
-                              : ""}
+                            {compoundDoseLabel(compound, doses)}
                           </option>
                         ))}
                       </select>
                     </label>
                     <label>
-                      <span>
-                        {metadata.labels ? labels.moa : "Mechanism class"}
-                      </span>
+                      <span>{labels.moa}</span>
                       <select
                         data-testid="moa-filter"
                         value={moaFilter}
                         onChange={(event) => setMoaFilter(event.target.value)}
                       >
-                        <option value="">
-                          {metadata.labels
-                            ? "All " + pluralizeFilterLabel(labels.moa)
-                            : "All MOA classes"}
-                        </option>
+                        <option value="">All {pluralizeFilterLabel(labels.moa)}</option>
                         {moaOptions.map((moa) => (
                           <option key={moa} value={moa}>
                             {moa}
@@ -1374,7 +1476,7 @@ export default function DataBrowser() {
                       </select>
                     </label>
                     <label>
-                      <span>{metadata.labels ? labels.control : "Well type"}</span>
+                      <span>{labels.control}</span>
                       <select
                         data-testid="well-kind-filter"
                         value={wellKind}
@@ -1389,18 +1491,19 @@ export default function DataBrowser() {
                       >
                         <option value="all">All wells</option>
                         <option value="treatment">Treatments</option>
-                        <option value="control">
-                          {metadata.labels ? labels.control : "Controls"}
-                        </option>
+                        <option value="control">{labels.control}</option>
                       </select>
                     </label>
                   </div>
-                </div>
+                </WellFilterPanel>
               )}
 
               <PlateMetadataPanel
                 metadata={metadata}
+                presentation={metadata?.labels ? undefined : "data"}
                 selectedWell={focusedWellPath}
+                selectedAnnotation={focusedWellMetadata ?? null}
+                hasImages={focusedCoordinate?.hasImages}
               />
 
               {metadata?.labels && focusedWellPath && focusedWellMetadata && (
@@ -1500,20 +1603,33 @@ export default function DataBrowser() {
                       {moa}
                     </span>
                   ))}
+                  {hasUnreportedMoa && (
+                    <span>
+                      <i className="moa-unreported" aria-hidden="true" />
+                      {NO_MOA_CLASS_LABEL}
+                    </span>
+                  )}
                   {(metadata.wells ?? []).some((well) => well.is_control) && (
                     <span>
                       <i className="control" aria-hidden="true" />
                       {labels.control}
                     </span>
                   )}
+                  {metadataOnlyCount > 0 && (
+                    <span><span aria-hidden="true">○</span> {METADATA_ONLY_LABEL}</span>
+                  )}
                 </div>
               )}
 
               <PlateGrid
-                rows={summary.rows}
-                columns={summary.columns}
-                wells={plateGridWells}
-                onSelect={(well) => void toggleWell(well.id)}
+                rows={plate.rows}
+                columns={plate.columns}
+                wells={gridWells}
+                physicalLayout={plate.physicalLayout}
+                onSelect={(well) => {
+                  const coordinate = plate.byAddress.get(well.id);
+                  if (coordinate) void toggleWell(coordinate);
+                }}
               />
 
               <ComparisonTray

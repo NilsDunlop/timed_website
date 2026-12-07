@@ -24,6 +24,7 @@ from zarr.codecs import BloscCodec
 
 if __package__:
     from .mask_stores import write_fixture_mask_stores, write_reader_decoys
+    from .site_stores import SITE_FIXTURE_DIRECTORY, write_fixture_site_stores
     from .timed_mask_stores import (
         TIMED_MASKS_DIRECTORY,
         TIMED_SEGMENTATION_DIRECTORY,
@@ -37,6 +38,7 @@ if __package__:
     )
 else:  # Run directly as scripts/make_test_data.py.
     from mask_stores import write_fixture_mask_stores, write_reader_decoys
+    from site_stores import SITE_FIXTURE_DIRECTORY, write_fixture_site_stores
     from timed_mask_stores import (
         TIMED_MASKS_DIRECTORY,
         TIMED_SEGMENTATION_DIRECTORY,
@@ -75,6 +77,7 @@ GENERATED_STORES = (
     "test_plate_4.zarr",
     "test_image_v04.zarr",
     "test_image_v05.zarr",
+    SITE_FIXTURE_DIRECTORY,
 )
 GENERATED_METADATA_DIRECTORY = "metadata"
 GENERATED_PACKED_DIRECTORY = "packed"
@@ -1491,6 +1494,7 @@ def generate_test_data(
     _write_ome_image(image_v04, first_field, profile, "0.4")
     _write_ome_image(image_v05, first_field, profile, "0.5")
     if include_packed:
+        write_fixture_site_stores(_remove_generated_store(output, SITE_FIXTURE_DIRECTORY), metadata)
         _write_packed_fixture(output)
         _write_qc_export_fixture(output)
         _write_qc_export_fixture(

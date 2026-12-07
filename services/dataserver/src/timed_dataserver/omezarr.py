@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path, PurePosixPath
+from sys import float_info
+from threading import Lock
 from typing import Any, Literal
 
 from .file_memo import FileMemo
@@ -30,15 +34,52 @@ from .models import (
     WindowSummary,
 )
 from .paths import PathForbiddenError, error_reason
+from .plate_axes import MAX_GENERIC_PLATE_AXIS, MAX_GENERIC_PLATE_CELLS, plate_row_name
 
 FIELD_NAME = re.compile(r"^(?P<row>[A-Za-z]+)(?P<column>\d+)_s(?P<site>\d+)\.zarr$")
 METADATA_LIMIT = 8 * 1024 * 1024
 PIXEL_SIZE_MICROMETERS = 0.3
+_OPERA_STAGE_FRAME = (
+    "well_relative: field centre minus well centre, mm; "
+    "x toward higher column numbers, y toward higher row letters"
+)
+_TIMED_384_WELL_MODELS = frozenset(
+    {"384 PerkinElmer CellCarrier Ultra", "ViewPlate 384-well", "PhenoPlate 384-well"}
+)
+_OPERA_CHANNEL_PRESET = {
+    channel["name"]: (order, channel["color"], channel["active"])
+    for order, channel in enumerate(
+        json.loads(Path(__file__).with_name("opera_live_dyes.json").read_text(encoding="utf-8"))
+    )
+}
 
 type CollectionField = tuple[str, str, int, Path]
 
+
+def _has_collection_header(path: Path) -> bool:
+    return (path / "zarr.json").is_file() or (path / ".zarray").is_file()
+
+
+@dataclass(slots=True)
+class _CollectionInventory:
+    entries: tuple[CollectionField, ...]
+    pending: set[Path]
+    lock: Lock = dataclass_field(default_factory=Lock)
+
+    def fields(self) -> tuple[CollectionField, ...]:
+        pending = self.pending
+        if pending:
+            with self.lock:
+                # Completing a nested header does not touch the plate folder's mtime.
+                self.pending = {path for path in self.pending if not _has_collection_header(path)}
+                pending = self.pending
+        if not pending:
+            return self.entries
+        return tuple(entry for entry in self.entries if entry[3] not in pending)
+
+
 _METADATA_FILES: FileMemo[dict[str, Any]] = FileMemo(max_entries=4096)
-_COLLECTION_FIELDS: FileMemo[tuple[CollectionField, ...]] = FileMemo(max_entries=256)
+_COLLECTION_FIELDS: FileMemo[_CollectionInventory] = FileMemo(max_entries=256)
 
 
 class OmeZarrError(ValueError):
@@ -99,6 +140,14 @@ def _metadata_child(root: Path, relative: str) -> Path:
     if not resolved.is_relative_to(resolved_root):
         raise OmeZarrError(f"Metadata path escapes its store: {relative}")
     return candidate
+
+
+def _optional_store_json(store: Path, filename: str) -> dict[str, Any]:
+    try:
+        path = _metadata_child(store, filename)
+        return _read_json(path) if path.is_file() else {}
+    except (OSError, OmeZarrError):
+        return {}
 
 
 def _normal_attributes(attributes: Any) -> dict[str, Any]:
@@ -323,25 +372,29 @@ def timed_field_geometry(path: Path) -> tuple[tuple[int, ...], tuple[int, ...]]:
     return tuple(metadata["shape"]), tuple(metadata["attributes"]["timed"]["t_indices"])
 
 
-def _collection_fields(path: Path) -> list[CollectionField]:
+def _collection_fields(path: Path) -> tuple[CollectionField, ...]:
     """A TIMED plate's fields, memoised while the plate folder keeps its identity.
 
     Adding, removing or replacing a field changes the folder's modification
     time, so the folder is listed again on the next request.
     """
-    return list(_COLLECTION_FIELDS.get(path, path, lambda: tuple(_scan_collection(path))))
+    return _COLLECTION_FIELDS.get(path, path, lambda: _scan_collection(path)).fields()
 
 
-def _scan_collection(path: Path) -> list[CollectionField]:
+def collection_well_inventory(store: Path) -> tuple[set[str], tuple[int, int] | None]:
+    """Canonical imaged well addresses and the plate's declared physical dimensions."""
+    wells = {(row, int(column)) for row, column, _site, _field in _collection_fields(store)}
+    return {f"{row}{column:02d}" for row, column in wells}, _timed_plate_dimensions(store)
+
+
+def _scan_collection(path: Path) -> _CollectionInventory:
     fields: list[CollectionField] = []
+    pending: set[Path] = set()
     try:
         resolved_path = path.resolve(strict=True)
-    except OSError:
-        return fields
-    try:
         children = sorted(path.iterdir(), key=lambda child: child.name.casefold())
     except OSError:
-        return fields
+        return _CollectionInventory((), pending)
     for child in children:
         match = FIELD_NAME.fullmatch(child.name)
         if match is None or not child.is_dir():
@@ -359,7 +412,9 @@ def _scan_collection(path: Path) -> list[CollectionField]:
                 child,
             )
         )
-    return fields
+        if not _has_collection_header(child):
+            pending.add(child)
+    return _CollectionInventory(tuple(fields), pending)
 
 
 def inspect_store(path: Path) -> StoreDescriptor | None:
@@ -515,43 +570,111 @@ def native_image_summary(store: Path, image_path: str = "") -> ImageSummary:
     )
 
 
-def _bare_image_summary(store: Path, field: Path) -> ImageSummary:
-    metadata = _timed_field_metadata(field)
-    raw_attributes = metadata.get("attributes")
-    timed = raw_attributes.get("timed", {}) if isinstance(raw_attributes, dict) else {}
-    axes = timed.get("axes") if isinstance(timed, dict) else None
-    wavelengths = timed.get("channels_nm") if isinstance(timed, dict) else None
-    chunks, shard_shape = _sharding_shape(metadata)
+def _opera_calibration(
+    timed: dict[str, Any], channel_count: int, field: Path
+) -> tuple[list[str], float]:
+    names = timed.get("channel_names")
+    if (
+        not isinstance(names, list)
+        or len(names) != channel_count
+        or any(not isinstance(name, str) or not name.strip() for name in names)
+        or len({name.strip() for name in names}) != channel_count
+    ):
+        raise OmeZarrError(
+            f"Opera field channel_names must give each stored channel a unique name: {field.name}"
+        )
+    pixel_size = timed.get("px_size_um")
+    if (
+        isinstance(pixel_size, bool)
+        or not isinstance(pixel_size, (int, float))
+        or not 0 < pixel_size <= float_info.max
+    ):
+        raise OmeZarrError(f"Opera field px_size_um must be finite and positive: {field.name}")
+    return names, float(pixel_size)
+
+
+def _opera_window(source_channel: dict[str, Any]) -> WindowSummary | None:
+    """Use a source OMERO window only when it describes the matching uint16 plane."""
+    window = source_channel.get("window")
+    if not isinstance(window, dict):
+        return None
+    minimum, maximum = window.get("min", 0), window.get("max", 65535)
+    start, end = window.get("start"), window.get("end")
+    if (
+        not all(
+            type(value) in (int, float) and 0 <= value <= 65535
+            for value in (minimum, maximum, start, end)
+        )
+        or not minimum <= start < end <= maximum
+    ):
+        return None
+    return WindowSummary(min=minimum, max=maximum, start=start, end=end)
+
+
+def _opera_channels(attributes: dict[str, Any], names: list[str]) -> list[ChannelSummary]:
+    omero = _normal_attributes(attributes).get("omero")
+    recorded = omero.get("channels") if isinstance(omero, dict) else None
+    if not isinstance(recorded, list) or len(recorded) != len(names):
+        recorded = [None] * len(names)
+
     channels = []
-    colors = ("0000FF", "00FF00", "FF0000")
-    if isinstance(wavelengths, list):
+    for name, source_channel in zip(names, recorded, strict=True):
+        order, color, active = _OPERA_CHANNEL_PRESET.get(name.strip(), (None, None, None))
+        if not isinstance(source_channel, dict) or source_channel.get("label", name) != name:
+            source_channel = {}
+        saved_active = source_channel.get("active")
+        # Brightfield's explicitly inactive preset wins on first open.
+        if active is not False and isinstance(saved_active, bool):
+            active = saved_active
+        channels.append(
+            ChannelSummary(
+                name=name,
+                color=color,
+                active=active,
+                display_order=order,
+                window=_opera_window(source_channel),
+            )
+        )
+    return channels
+
+
+def _bare_image_summary(field: Path, metadata: dict[str, Any]) -> ImageSummary:
+    attributes = metadata["attributes"]
+    timed = attributes["timed"]
+    shape = metadata["shape"]
+    opera = timed.get("source") == "opera"
+    if opera:
+        channel_names, pixel_size = _opera_calibration(timed, shape[1], field)
+        channels = _opera_channels(attributes, channel_names)
+    else:
+        pixel_size = PIXEL_SIZE_MICROMETERS
+        colors = ("0000FF", "00FF00", "FF0000")
         channels = [
             ChannelSummary(
                 name=f"{wavelength} nm",
                 color=colors[index % len(colors)],
                 window=WindowSummary(min=0, max=65535, start=100, end=65535),
             )
-            for index, wavelength in enumerate(wavelengths)
+            for index, wavelength in enumerate(timed["channels_nm"])
         ]
+
+    chunks, shard_shape = _sharding_shape(metadata)
     transformations = [
         {
             "type": "scale",
-            "scale": [1.0, 1.0, PIXEL_SIZE_MICROMETERS, PIXEL_SIZE_MICROMETERS],
+            "scale": [1.0, 1.0, pixel_size, pixel_size],
         }
     ]
     axis_types = {
         "t": ("time", "hour"),
         "c": ("channel", None),
-        "z": ("space", "micrometer"),
         "y": ("space", "micrometer"),
         "x": ("space", "micrometer"),
     }
     image_axes = []
-    if isinstance(axes, list):
-        for axis in axes:
-            name = str(axis)
-            axis_type, unit = axis_types.get(name, (None, None))
-            image_axes.append(AxisSummary(name=name, type=axis_type, unit=unit))
+    for axis in timed["axes"]:
+        axis_type, unit = axis_types[axis]
+        image_axes.append(AxisSummary(name=axis, type=axis_type, unit=unit))
     return ImageSummary(
         name=field.stem,
         path=field.name,
@@ -559,7 +682,7 @@ def _bare_image_summary(store: Path, field: Path) -> ImageSummary:
         levels=[
             ResolutionLevel(
                 path="s0",
-                shape=[int(value) for value in metadata.get("shape", [])],
+                shape=shape,
                 chunks=[int(value) for value in chunks],
                 shard_shape=[int(value) for value in shard_shape] if shard_shape else None,
                 dtype=str(metadata.get("data_type")),
@@ -567,6 +690,7 @@ def _bare_image_summary(store: Path, field: Path) -> ImageSummary:
             )
         ],
         channels=channels,
+        auto_contrast=True if opera else None,
         ome_zarr_version="0.5",
         zarr_format=3,
     )
@@ -588,6 +712,51 @@ def _native_well_fields(store: Path, well_path: str) -> WellFieldsResponse:
     return WellFieldsResponse(well_path=well_path, fields=fields)
 
 
+def opera_store_config(store: Path) -> dict[str, Any]:
+    """Read the compact configuration for this physical Opera store."""
+    config = _optional_store_json(store, "acquisition_config.json")
+    if config.get("source") == "opera" and config.get("plate_name") == store.stem:
+        return config
+    return {}
+
+
+def opera_stage_positions_mm(config: dict[str, Any]) -> dict[int, tuple[float, float]]:
+    """Validate the well-relative Opera site coordinates in millimetres."""
+    frame = config.get("stage_xy_frame")
+    if not isinstance(frame, str) or not frame.startswith(_OPERA_STAGE_FRAME):
+        return {}
+    grid = config.get("grid")
+    fields = grid.get("fields") if isinstance(grid, dict) else None
+    count = grid.get("num_fields") if isinstance(grid, dict) else None
+    if not isinstance(fields, list) or type(count) is not int or count != len(fields):
+        return {}
+
+    positions: dict[int, tuple[float, float]] = {}
+    coordinate_limit = float_info.max / 1000
+    for field in fields:
+        if not isinstance(field, dict):
+            return {}
+        site, x, y = field.get("site"), field.get("x_mm"), field.get("y_mm")
+        if type(site) is not int or site < 1 or site in positions:
+            return {}
+        if not all(
+            type(axis) in (int, float) and -coordinate_limit <= axis <= coordinate_limit
+            for axis in (x, y)
+        ):
+            return {}
+        positions[site] = (x, y)
+    return positions if len(set(positions.values())) == len(positions) else {}
+
+
+def _opera_site_positions(store: Path) -> dict[int, tuple[float, float]]:
+    """Convert the verified stage coordinates to the upward-positive site map."""
+    positions = {
+        site: (x * 1000.0, -y * 1000.0)
+        for site, (x, y) in opera_stage_positions_mm(opera_store_config(store)).items()
+    }
+    return positions if len(set(positions.values())) == len(positions) else {}
+
+
 def well_fields(store: Path, descriptor: StoreDescriptor, well_path: str) -> WellFieldsResponse:
     if descriptor.layout == "native":
         prefix = descriptor.metadata_prefix
@@ -598,16 +767,26 @@ def well_fields(store: Path, descriptor: StoreDescriptor, well_path: str) -> Wel
     if "/" in well_path or "\\" in well_path or ".." in PurePosixPath(well_path).parts:
         raise PathForbiddenError("Invalid TIMED well path")
     matches = []
-    for row, column, _site, field in _collection_fields(store):
+    opera_positions = None
+    for row, column, site, field in _collection_fields(store):
         token = f"{row}{column}"
-        if token.casefold() == well_path.casefold():
-            metadata = _timed_field_metadata(field)
-            matches.append(
-                FieldSummary(
-                    path=field.name,
-                    site_position_fix=_site_position_fix(metadata, field),
-                )
+        if token.casefold() != well_path.casefold():
+            continue
+        metadata = _timed_field_metadata(field)
+        x_um = y_um = None
+        if metadata["attributes"]["timed"].get("source") == "opera":
+            if opera_positions is None:
+                opera_positions = _opera_site_positions(store)
+            x_um, y_um = opera_positions.get(site, (None, None))
+        matches.append(
+            FieldSummary(
+                path=field.name,
+                site_number=site,
+                x_um=x_um,
+                y_um=y_um,
+                site_position_fix=_site_position_fix(metadata, field),
             )
+        )
     if not matches:
         raise OmeZarrError(f"Unknown well: {well_path}")
     return WellFieldsResponse(well_path=well_path, fields=matches)
@@ -676,6 +855,45 @@ def _native_plate_summary(store: Path, descriptor: StoreDescriptor) -> PlateSumm
     )
 
 
+def _timed_plate_dimensions(store: Path) -> tuple[int, int] | None:
+    """Read the physical row and column counts from TIMED acquisition records."""
+    plate_name = store.name.removesuffix(".zarr")
+    model_dimensions = None
+    for filename in ("acquisition_config.json", "acquisition_settings.json"):
+        config = _optional_store_json(store, filename)
+        if config.get("plate_name", plate_name) != plate_name:
+            continue
+        plate_type = config.get("wellplate_type")
+        plate_type = plate_type if isinstance(plate_type, dict) else {}
+        rows = plate_type.get("Num_wells_y")
+        columns = plate_type.get("Num_wells_x")
+        if (
+            type(rows) is int
+            and type(columns) is int
+            and 0 < rows <= MAX_GENERIC_PLATE_AXIS
+            and 0 < columns <= MAX_GENERIC_PLATE_AXIS
+            and rows * columns <= MAX_GENERIC_PLATE_CELLS
+        ):
+            return rows, columns
+        # Older acquisitions can record just the model in the store.
+        model = plate_type.get("Model_name", config.get("wellplate_model"))
+        if isinstance(model, str) and model in _TIMED_384_WELL_MODELS:
+            model_dimensions = (16, 24)
+    return model_dimensions
+
+
+def _collection_dimensions(
+    store: Path, wells: Iterable[tuple[str, int]]
+) -> tuple[int, int] | None:
+    dimensions = _timed_plate_dimensions(store)
+    if dimensions is None:
+        return None
+    rows, columns = dimensions
+    row_names = {plate_row_name(row) for row in range(1, rows + 1)}
+    fits = all(row in row_names and 1 <= column <= columns for row, column in wells)
+    return dimensions if fits else None
+
+
 def _collection_plate_summary(store: Path) -> PlateSummary:
     fields = _collection_fields(store)
     if not fields:
@@ -690,14 +908,23 @@ def _collection_plate_summary(store: Path) -> PlateSummary:
         wells.append(WellSummary(row=row, column=str(int(column)), path=f"{row}{column}"))
     rows = list(dict.fromkeys(well.row for well in wells))
     columns = sorted({well.column for well in wells}, key=lambda value: int(value))
+    physical_layout = None
+    dimensions = _collection_dimensions(store, ((well.row, int(well.column)) for well in wells))
+    if dimensions is not None:
+        row_count, column_count = dimensions
+        rows = [plate_row_name(number) for number in range(1, row_count + 1)]
+        columns = [str(number) for number in range(1, column_count + 1)]
+        physical_layout = True
+    first_field = fields[0][3]
     return PlateSummary(
         name=store.name,
         path="",
         rows=rows,
         columns=columns,
+        physical_layout=physical_layout,
         acquisitions=[],
         wells=wells,
-        first_image=_bare_image_summary(store, fields[0][3]),
+        first_image=_bare_image_summary(first_field, _timed_field_metadata(first_field)),
         ome_zarr_version="0.5",
         zarr_format=3,
     )
@@ -728,7 +955,7 @@ def collection_resource(store: Path, relative: str) -> VirtualResource | None:
     field = store / parts[0]
     metadata = _timed_field_metadata(field)
     if len(parts) == 2 and parts[1] == "zarr.json":
-        image = _bare_image_summary(store, field)
+        image = _bare_image_summary(field, metadata)
         metadata = {
             "attributes": {
                 "ome": {
@@ -751,12 +978,7 @@ def collection_resource(store: Path, relative: str) -> VirtualResource | None:
                         "channels": [
                             {
                                 "label": channel.name,
-                                "color": channel.color,
-                                "window": (
-                                    channel.window.model_dump(exclude_none=True)
-                                    if channel.window
-                                    else None
-                                ),
+                                **channel.model_dump(exclude={"name"}, exclude_none=True),
                             }
                             for channel in image.channels
                         ]

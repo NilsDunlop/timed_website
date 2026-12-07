@@ -345,6 +345,17 @@
             ],
             "title": "Color"
           },
+          "display_order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Order"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -589,6 +600,19 @@
             "title": "Path",
             "type": "string"
           },
+          "site_number": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored site number, when known.",
+            "title": "Site Number"
+          },
           "site_position_fix": {
             "anyOf": [
               {
@@ -598,6 +622,30 @@
                 "type": "null"
               }
             ]
+          },
+          "x_um": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Well-relative X in micrometres, increasing rightward.",
+            "title": "X Um"
+          },
+          "y_um": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Well-relative Y in micrometres, increasing upward.",
+            "title": "Y Um"
           }
         },
         "required": [
@@ -757,6 +805,17 @@
       "ImageSummary": {
         "additionalProperties": false,
         "properties": {
+          "auto_contrast": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Contrast"
+          },
           "axes": {
             "items": {
               "$ref": "#/components/schemas/AxisSummary"
@@ -1400,6 +1459,17 @@
             ],
             "title": "Project Name"
           },
+          "site_center_to_corner_mm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteCornerOffsetsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "X and Y distances in mm from the centre site to each corner of a five-site layout."
+          },
           "site_spacing_x_mm": {
             "anyOf": [
               {
@@ -1609,6 +1679,20 @@
       "PlateMetadataResponse": {
         "additionalProperties": false,
         "properties": {
+          "annotation_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WellAnnotationField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotation Fields"
+          },
           "available": {
             "title": "Available",
             "type": "boolean"
@@ -1705,6 +1789,18 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "physical_layout": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the TIMED plate axes describe its verified physical layout.",
+            "title": "Physical Layout"
           },
           "rows": {
             "items": {
@@ -2494,6 +2590,25 @@
         "title": "ResolutionLevel",
         "type": "object"
       },
+      "SiteCornerOffsetsSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "x_mm": {
+            "title": "X Mm",
+            "type": "number"
+          },
+          "y_mm": {
+            "title": "Y Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x_mm",
+          "y_mm"
+        ],
+        "title": "SiteCornerOffsetsSummary",
+        "type": "object"
+      },
       "SitePositionFixSummary": {
         "additionalProperties": false,
         "properties": {
@@ -2577,6 +2692,69 @@
           "nuclear diameters"
         ],
         "type": "string"
+      },
+      "WellAnnotationField": {
+        "additionalProperties": false,
+        "properties": {
+          "common_value": {
+            "$ref": "#/components/schemas/WellAnnotationValue"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "categorical",
+              "number",
+              "boolean",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "kind"
+        ],
+        "title": "WellAnnotationField",
+        "type": "object"
+      },
+      "WellAnnotationValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "WellBlockResponse": {
         "additionalProperties": false,
@@ -2783,6 +2961,31 @@
       "WellMetadataSummary": {
         "additionalProperties": false,
         "properties": {
+          "annotations": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/WellAnnotationValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotations"
+          },
+          "cell_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cell Line"
+          },
           "compound": {
             "anyOf": [
               {
@@ -2819,10 +3022,29 @@
             ],
             "title": "Dose Um"
           },
+          "has_images": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the linked plate has image fields for this annotated well.",
+            "title": "Has Images"
+          },
           "is_control": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": false,
-            "title": "Is Control",
-            "type": "boolean"
+            "title": "Is Control"
           },
           "mechanism_of_action": {
             "anyOf": [
@@ -2856,6 +3078,17 @@
               }
             ],
             "title": "Pathway"
+          },
+          "seeding_density_cells_per_well": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeding Density Cells Per Well"
           },
           "target": {
             "anyOf": [

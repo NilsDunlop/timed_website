@@ -20,8 +20,10 @@ import { qcRequestFromQuery, type QcViewerRequest } from "../lib/qc/qcViewerSess
 import { writeQcViewerLink } from "../lib/qc/qcViewerLink";
 import {
   axisSize,
+  channelControlOrder,
   channelStates,
   contrastStep,
+  selectedOperaImage,
   selectionFor,
   type ChannelState,
 } from "../lib/viewerChannels";
@@ -281,6 +283,12 @@ function ViewerSourceFacts({
           <dd>{identity.concentration}</dd>
         </div>
       )}
+      {identity.cellLine && (
+        <div>
+          <dt>Cell line</dt>
+          <dd>{identity.cellLine}</dd>
+        </div>
+      )}
       <div>
         <dt>Well</dt>
         <dd>{identity.well}</dd>
@@ -329,6 +337,7 @@ export default function ImageViewer() {
   const [controlsOpen, setControlsOpen] = useState(true);
   const [status, setStatus] = useState("Loading metadata…");
   const [error, setError] = useState("");
+  const [annotationWarnings, setAnnotationWarnings] = useState<[string, string][]>([]);
   const frameReadiness = useRef(new FrameReadinessTracker());
   const settledFrame = useRef("");
   const timeDirection = useRef<1 | -1>(1);
@@ -417,7 +426,8 @@ export default function ImageViewer() {
               apiErrorMessage(summaryResult.error, "Could not load dataset summary"),
             );
           }
-          if (!metadataResult.data && metadataResult.response.status !== 404) {
+          const metadataStatus = metadataResult.response.status;
+          if (!metadataResult.data && metadataStatus !== 404 && metadataStatus !== 422) {
             throw new Error(
               apiErrorMessage(metadataResult.error, "Could not load plate metadata"),
             );
@@ -425,6 +435,9 @@ export default function ImageViewer() {
           return {
             summary: summaryResult.data,
             metadata: metadataResult.data ?? null,
+            annotationWarning: metadataStatus === 422
+              ? apiErrorMessage(metadataResult.error, "Annotation validation failed.")
+              : null,
           };
         }
 
@@ -443,6 +456,16 @@ export default function ImageViewer() {
         const sourceDetails = await Promise.all(
           sourceSpecs.map((source) => detailsFor(source.datasetId)),
         );
+        const warningsByDataset = new Map<string, string>();
+        sourceDetails.forEach(({ summary, annotationWarning }, index) => {
+          if (annotationWarning) {
+            warningsByDataset.set(
+              sourceSpecs[index].datasetId,
+              `Plate annotations unavailable for ${summary.name}. ${annotationWarning}`,
+            );
+          }
+        });
+        if (active) setAnnotationWarnings([...warningsByDataset]);
         const configuredSources = sourceSpecs.map((source, index) => {
           const details = sourceDetails[index];
           const selectedImage = details
@@ -459,25 +482,6 @@ export default function ImageViewer() {
             metadata: details.metadata,
           };
         });
-        const expectedChannelLabels = configuredSources[0]
-          ? imageChannelLabels(configuredSources[0].image)
-          : undefined;
-        if (
-          expectedChannelLabels &&
-          configuredSources
-            .slice(1)
-            .some((source) =>
-              !channelLabelsMatch(
-                expectedChannelLabels,
-                imageChannelLabels(source.image),
-              ),
-            )
-        ) {
-          throw new Error(
-            "The selected fields have different channels and cannot be compared.",
-          );
-        }
-
         async function loadSource(source: {
           datasetId: string;
           path: string;
@@ -503,14 +507,30 @@ export default function ImageViewer() {
           levels: configuredSources[0].image.levels.length,
         });
         const loadedImages = await Promise.all(configuredSources.map(loadSource));
-        for (const [index, loadedImage] of loadedImages.entries()) {
-          const sourceSpec = configuredSources[index];
+        const loadedSources = configuredSources.map((source, index) => {
+          const loaded = loadedImages[index];
+          return {
+            ...source,
+            image: selectedOperaImage(source.image, loaded.metadata.omero?.channels),
+            loader: loaded.data,
+            readyKey: source.datasetId + "\u0000" + source.path,
+          };
+        });
+        const primarySpec = loadedSources[0];
+        if (!primarySpec) throw new Error("The viewer has no image source.");
+        const expectedChannelLabels = imageChannelLabels(primarySpec.image);
+        if (loadedSources.slice(1).some((source) =>
+          !channelLabelsMatch(expectedChannelLabels, imageChannelLabels(source.image))
+        )) {
+          throw new Error("The selected fields have different channels and cannot be compared.");
+        }
+        for (const sourceSpec of loadedSources) {
           cacheImageLoader(
-            loadedImage.data as unknown as CacheableImageSource[],
+            sourceSpec.loader as unknown as CacheableImageSource[],
             sourceSpec.datasetId + "/" + sourceSpec.path,
             viewerPixelCache,
           );
-          for (const source of loadedImage.data) {
+          for (const source of sourceSpec.loader) {
             source.onTileError = (reason: Error) => {
               viewerDebug("viv:tile-error", {
                 datasetId: sourceSpec.datasetId,
@@ -528,18 +548,13 @@ export default function ImageViewer() {
             };
           }
         }
-        const primaryLoaded = loadedImages[0];
-        const primarySpec = configuredSources[0];
-        if (!primaryLoaded || !primarySpec) {
-          throw new Error("The viewer has no image source.");
-        }
         let initialChannels = await channelStates(
-          primaryLoaded.data,
+          primarySpec.loader,
           primarySpec.image,
         );
-        const commonChannelCount = loadedImages.reduce(
-          (count, loadedImage) => {
-            const loadedSource = loadedImage.data.at(-1);
+        const commonChannelCount = loadedSources.reduce(
+          (count, viewerSource) => {
+            const loadedSource = viewerSource.loader.at(-1);
             return loadedSource
               ? Math.min(count, axisSize(loadedSource, "c"))
               : 0;
@@ -639,18 +654,13 @@ export default function ImageViewer() {
           }
         }
         if (!active) return;
-        const loadedSources = configuredSources.map((source, index) => ({
-          ...source,
-          loader: loadedImages[index].data,
-          readyKey: source.datasetId + "\u0000" + source.path,
-        }));
         viewerDebug("viewer:loader-ready", {
           sources: loadedSources.map((source) => ({
             datasetId: source.datasetId,
             path: source.path,
           })),
           channels: initialChannels.length,
-          resolutions: primaryLoaded.data.length,
+          resolutions: primarySpec.loader.length,
           sourceCount: loadedSources.length,
         });
         frameReadiness.current.clear();
@@ -1427,7 +1437,7 @@ export default function ImageViewer() {
   const channelControlIndexes =
     displayMode === "grayscale" && grayscaleChannelIndex != null
       ? [grayscaleChannelIndex]
-      : channels.map((_channel, index) => index);
+      : channelControlOrder(channels);
   const backHref = useMemo(() => {
     return viewerReturnHref(window.location.search);
   }, []);
@@ -1855,6 +1865,13 @@ export default function ImageViewer() {
         {error && (
           <div className="notice error" role="alert">
             {error}
+          </div>
+        )}
+        {annotationWarnings.length > 0 && (
+          <div className="notice warning" role="status" data-testid="viewer-annotation-warning">
+            {annotationWarnings.map(([datasetId, message]) => (
+              <p key={datasetId}>{message}</p>
+            ))}
           </div>
         )}
         {qcError && (

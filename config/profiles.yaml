@@ -14,7 +14,7 @@ profiles:
     collections:
       - id: timed
         title: TIMED
-        description: Live-cell time-lapse · 8 plates · 48 h, hourly · 3 channels
+        description: Live-cell time-lapse · Uppsala and Karolinska acquisitions
         path: /nobackup/proj/disk/naiss2024-5-630/personal/nilsdu/TIMED/zarr
         default: true
         segmentation_root: /nobackup/proj/disk/naiss2024-5-630/personal/nilsdu/TIMED/seg/track_v0/production/seg-track-v0

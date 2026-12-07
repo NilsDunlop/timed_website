@@ -15,6 +15,26 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
+def write_sharded_timed_field(
+    path: Path,
+    data: np.ndarray,
+    *,
+    chunks: tuple[int, int, int, int],
+    timed: dict[str, object],
+) -> None:
+    field = zarr.create_array(
+        path,
+        shape=data.shape,
+        dtype=data.dtype,
+        chunks=chunks,
+        shards=data.shape,
+        compressors=[BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")],
+        attributes={"timed": timed},
+        overwrite=True,
+    )
+    field[:] = data
+
+
 def write_berzelius_plate(root: Path) -> tuple[Path, np.ndarray]:
     """Write a Berzelius-layout TIMED plate and its metadata below ``root``."""
     plate = root / "PB100140_P2.1.zarr"
@@ -33,31 +53,24 @@ def write_berzelius_plate(root: Path) -> tuple[Path, np.ndarray]:
         },
     )
     data = np.arange(2 * 3 * 16 * 16, dtype=np.uint16).reshape(2, 3, 16, 16)
-    field = zarr.create_array(
+    write_sharded_timed_field(
         plate / "C03_s1.zarr",
-        shape=data.shape,
-        dtype="uint16",
+        data,
         chunks=(1, 1, 16, 16),
-        shards=data.shape,
-        compressors=[BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")],
-        attributes={
-            "timed": {
-                "well": "C03",
-                "site": 1,
-                "axes": ["t", "c", "y", "x"],
-                "channels_nm": [405, 505, 625],
-                "t_indices": [0, 1],
-                "site_position_fix": {
-                    "grid_x": 1,
-                    "repaired_timepoints": [0],
-                    "reason": "synthetic site swap",
-                    "by": "test fixture",
-                },
-            }
+        timed={
+            "well": "C03",
+            "site": 1,
+            "axes": ["t", "c", "y", "x"],
+            "channels_nm": [405, 505, 625],
+            "t_indices": [0, 1],
+            "site_position_fix": {
+                "grid_x": 1,
+                "repaired_timepoints": [0],
+                "reason": "synthetic site swap",
+                "by": "test fixture",
+            },
         },
-        overwrite=True,
     )
-    field[:] = data
 
     metadata = root / "metadata"
     (metadata / "acquisition").mkdir(parents=True)

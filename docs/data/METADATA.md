@@ -1,19 +1,23 @@
 # TIMED experiment metadata
 
-The metadata tree is separate from the image stores. The production integration
-uses two source types:
+Uppsala plates use two sources in the metadata tree beside the image stores:
 
 - `csv/<plate>.csv` contains one row per well with experiment, treatment, and
   biological annotation fields.
 - `acquisition/<plate>.json` contains the matching plate acquisition structure,
   including plate geometry, time course, sites, and enabled channels.
 
-The inspected Arrhenius tree contains eight plates and 2,016 well rows. Plates
+The inspected Uppsala tree on Arrhenius contains eight plates and 2,016 well rows. Plates
 P1.1 through P1.4 contain 308 wells each; P2.1 through P2.4 contain 196 wells
 each. Each image dataset stem matches the acquisition `plate_name`. Its plate
 ID selects the CSV filename, the CSV `plate_barcode` is validated against the
 dataset barcode, and rows join through a canonical well identifier such as
 `A01`.
+
+Karolinska Opera plates use `timed_moac_plate_metadata.parquet` in the metadata
+root for experiment and well annotations. Each plate's `acquisition_config.json`
+supplies its acquisition summary and verified site coordinates. The physical
+store identifies the plate independently of any name assigned in the browser.
 
 ## Fields used by TIMED
 
@@ -31,20 +35,24 @@ The well view exposes:
 - mechanism-of-action class;
 - target, pathway, and detailed mechanism annotation.
 
-Compound and dose are presented together because dose belongs to the compound
-assignment rather than acting as an independent plate-wide category. Plate wells
-can be filtered by compound, mechanism class, or control/treatment status. Color
-is reserved for mechanism classes, with a separate neutral treatment for
-controls.
+The selected-well summary shows compound and dose together. **Find treatments**
+filters by cell line, compound, mechanism class, exact dose or control status.
+Dose also works across all compounds. Color identifies mechanism classes, with
+a separate neutral style for controls and a marker for metadata-only wells.
 
 ## Runtime loading
 
-Profiles can set an optional `metadata_root`. The data server reads only the
-matching per-plate CSV and acquisition JSON when a linked plate requests
-`/api/datasets/{dataset_id}/metadata`. It uses the Python standard library, so
-the deployed server does not require PyArrow or load the consolidated Parquet
-file. Missing metadata is reported as unavailable and does not prevent image
-browsing.
+Profiles can set an optional `metadata_root`. When a linked plate requests
+`/api/datasets/{dataset_id}/metadata`, the server reads the matching Uppsala CSV
+and acquisition JSON or selects the Opera plate's rows from Parquet with
+PyArrow. Opera acquisition settings come from the compact store config.
+Harmony XML and pixel data are outside this metadata request. Unverified
+acquisition settings are omitted.
+
+The image inventory determines which annotated wells have images. A
+metadata-only well opens its treatment details without loading field lists
+or pixels. Image browsing remains available if well annotations are missing
+or fail validation.
 
 The full local inspection report is intentionally gitignored. It contains
 environment-specific paths and low-level instrument settings that are not

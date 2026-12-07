@@ -347,7 +347,7 @@ def test_arrhenius_profile_renders_verified_slurm_directives() -> None:
         {
             "id": "timed",
             "title": "TIMED",
-            "description": "Live-cell time-lapse · 8 plates · 48 h, hourly · 3 channels",
+            "description": "Live-cell time-lapse · Uppsala and Karolinska acquisitions",
             "default": True,
             "qc_available": False,
         },

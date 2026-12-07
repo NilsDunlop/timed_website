@@ -1,0 +1,7 @@
+[
+  {"name": "Alexa 488", "color": "3EFF00", "active": true},
+  {"name": "Alexa 568", "color": "FFC100", "active": true},
+  {"name": "Brightfield", "color": "FFFFFF", "active": false},
+  {"name": "ChromaLIVE 488/650-760", "color": "D64545", "active": true},
+  {"name": "ChromaLIVE 640-650-760", "color": "D64545", "active": true}
+]

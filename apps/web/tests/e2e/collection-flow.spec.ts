@@ -65,6 +65,14 @@ test("chooses a dataset on Connect and restores a plate and well", async ({
     page.getByRole("heading", { level: 2, name: cellHealthPlate, exact: true }),
   ).toBeVisible();
 
+  const packedGrid = page.getByRole("grid", { name: "Plate wells" });
+  await expect(packedGrid.locator("[data-plate-row]")).toHaveText(Array.from("ABCDEFGHIJKLMNOP"));
+  await expect(packedGrid.locator("[data-plate-column]")).toHaveText(
+    Array.from({ length: 24 }, (_, index) => String(index + 1)),
+  );
+  await expect(packedGrid.locator(".well.missing")).toHaveCount(379);
+  await expect(packedGrid.locator(".well.missing").first()).toHaveText("—");
+
   await page.getByRole("button", { name: "Well A1" }).click();
   await page.getByTestId("open-selected").click();
   await expect(page.getByTestId("viewer-status")).toHaveText("Image ready", {

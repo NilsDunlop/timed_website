@@ -570,6 +570,8 @@ export interface components {
             active?: boolean | null;
             /** Color */
             color?: string | null;
+            /** Display Order */
+            display_order?: number | null;
             /** Name */
             name: string;
             window?: components["schemas"]["WindowSummary"] | null;
@@ -638,7 +640,22 @@ export interface components {
             acquisition?: number | string | null;
             /** Path */
             path: string;
+            /**
+             * Site Number
+             * @description Stored site number, when known.
+             */
+            site_number?: number | null;
             site_position_fix?: components["schemas"]["SitePositionFixSummary"] | null;
+            /**
+             * X Um
+             * @description Well-relative X in micrometres, increasing rightward.
+             */
+            x_um?: number | null;
+            /**
+             * Y Um
+             * @description Well-relative Y in micrometres, increasing upward.
+             */
+            y_um?: number | null;
         };
         /** FilesystemEntry */
         FilesystemEntry: {
@@ -690,6 +707,8 @@ export interface components {
         };
         /** ImageSummary */
         ImageSummary: {
+            /** Auto Contrast */
+            auto_contrast?: boolean | null;
             /** Axes */
             axes: components["schemas"]["AxisSummary"][];
             /** Channels */
@@ -879,6 +898,8 @@ export interface components {
             plate_model?: string | null;
             /** Project Name */
             project_name?: string | null;
+            /** @description X and Y distances in mm from the centre site to each corner of a five-site layout. */
+            site_center_to_corner_mm?: components["schemas"]["SiteCornerOffsetsSummary"] | null;
             /** Site Spacing X Mm */
             site_spacing_x_mm?: number | null;
             /** Site Spacing Y Mm */
@@ -925,6 +946,8 @@ export interface components {
         };
         /** PlateMetadataResponse */
         PlateMetadataResponse: {
+            /** Annotation Fields */
+            annotation_fields?: components["schemas"]["WellAnnotationField"][] | null;
             /** Available */
             available: boolean;
             /** Category Colors */
@@ -954,6 +977,11 @@ export interface components {
             ome_zarr_version: string;
             /** Path */
             path: string;
+            /**
+             * Physical Layout
+             * @description Whether the TIMED plate axes describe its verified physical layout.
+             */
+            physical_layout?: boolean | null;
             /** Rows */
             rows: string[];
             /** Wells */
@@ -1270,6 +1298,13 @@ export interface components {
             /** Shard Shape */
             shard_shape?: number[] | null;
         };
+        /** SiteCornerOffsetsSummary */
+        SiteCornerOffsetsSummary: {
+            /** X Mm */
+            x_mm: number;
+            /** Y Mm */
+            y_mm: number;
+        };
         /** SitePositionFixSummary */
         SitePositionFixSummary: {
             /** Grid X */
@@ -1292,6 +1327,22 @@ export interface components {
         };
         /** @enum {string} */
         ValueFormat: "scaled" | "integrated" | "distance" | "number" | "area" | "ratio" | "count" | "px^3" | "px^4" | "px^5" | "px^6" | "px^7" | "percent" | "fraction" | "rad" | "cells/px²" | "nuclear diameters";
+        /** WellAnnotationField */
+        WellAnnotationField: {
+            common_value?: components["schemas"]["WellAnnotationValue"];
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "categorical" | "number" | "boolean" | "text";
+            /** Label */
+            label: string;
+            /** Unit */
+            unit?: string | null;
+        };
+        WellAnnotationValue: string | number | boolean | null;
         /** WellBlockResponse */
         WellBlockResponse: {
             /** Dmso */
@@ -1361,6 +1412,12 @@ export interface components {
         WellMeasurementStatus: "measured" | "no_contributors" | "unavailable" | "ambiguous";
         /** WellMetadataSummary */
         WellMetadataSummary: {
+            /** Annotations */
+            annotations?: {
+                [key: string]: components["schemas"]["WellAnnotationValue"];
+            } | null;
+            /** Cell Line */
+            cell_line?: string | null;
             /** Compound */
             compound?: string | null;
             /** Details */
@@ -1368,16 +1425,23 @@ export interface components {
             /** Dose Um */
             dose_um?: number | null;
             /**
+             * Has Images
+             * @description Whether the linked plate has image fields for this annotated well.
+             */
+            has_images?: boolean | null;
+            /**
              * Is Control
              * @default false
              */
-            is_control: boolean;
+            is_control: boolean | null;
             /** Mechanism Of Action */
             mechanism_of_action?: string | null;
             /** Moa */
             moa?: string | null;
             /** Pathway */
             pathway?: string | null;
+            /** Seeding Density Cells Per Well */
+            seeding_density_cells_per_well?: number | null;
             /** Target */
             target?: string | null;
             /** Well */

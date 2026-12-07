@@ -291,6 +291,7 @@ class ChannelSummary(ApiModel):
     color: str | None = None
     window: WindowSummary | None = None
     active: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    display_order: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ResolutionLevel(ApiModel):
@@ -309,6 +310,7 @@ class ImageSummary(ApiModel):
     axes: list[AxisSummary]
     levels: list[ResolutionLevel]
     channels: list[ChannelSummary]
+    auto_contrast: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     grayscale_available: bool = Field(
         default=False,
         exclude_if=lambda value: not value,
@@ -335,6 +337,12 @@ class PlateSummary(ApiModel):
     path: str
     rows: list[str]
     columns: list[str]
+    physical_layout: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Whether the TIMED plate axes describe its verified physical layout.",
+    )
     acquisitions: list[AcquisitionSummary]
     wells: list[WellSummary]
     first_image: ImageSummary | None = None
@@ -353,6 +361,25 @@ class SitePositionFixSummary(ApiModel):
 class FieldSummary(ApiModel):
     path: str
     acquisition: int | str | None = None
+    site_number: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Stored site number, when known.",
+    )
+    x_um: float | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Well-relative X in micrometres, increasing rightward.",
+    )
+    y_um: float | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Well-relative Y in micrometres, increasing upward.",
+    )
     site_position_fix: SitePositionFixSummary | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
@@ -369,6 +396,11 @@ class AcquisitionChannelSummary(ApiModel):
     name: str
 
 
+class SiteCornerOffsetsSummary(ApiModel):
+    x_mm: float
+    y_mm: float
+
+
 class PlateAcquisitionSummary(ApiModel):
     project_name: str | None = None
     configuration_timestamp: str | None = None
@@ -379,6 +411,14 @@ class PlateAcquisitionSummary(ApiModel):
     sites_per_well: int | None = None
     site_spacing_x_mm: float | None = None
     site_spacing_y_mm: float | None = None
+    site_center_to_corner_mm: SiteCornerOffsetsSummary | None = Field(
+        default=None,
+        description=(
+            "X and Y distances in mm from the centre site to each corner of a five-site layout."
+        ),
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
     timepoint_count: int | None = None
     interval_minutes: float | None = None
     channels: list[AcquisitionChannelSummary] = Field(default_factory=list)
@@ -410,12 +450,47 @@ class PlateMetadataLabels(ApiModel):
     control: str
 
 
+type WellAnnotationValue = str | int | float | bool | None
+
+
+class WellAnnotationField(ApiModel):
+    key: str
+    label: str
+    kind: Literal["categorical", "number", "boolean", "text"]
+    unit: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+    common_value: WellAnnotationValue = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+
+
 class WellMetadataSummary(ApiModel):
     well: str
     well_type: str | None = None
+    cell_line: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+    seeding_density_cells_per_well: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
+    has_images: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+        description="Whether the linked plate has image fields for this annotated well.",
+    )
     compound: str | None = None
     dose_um: float | None = None
-    is_control: bool = False
+    is_control: bool | None = False
     moa: str | None = None
     target: str | None = None
     pathway: str | None = None
@@ -424,12 +499,22 @@ class WellMetadataSummary(ApiModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    annotations: dict[str, WellAnnotationValue] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
 
 
 class PlateMetadataResponse(ApiModel):
     available: bool
     plate: PlateExperimentSummary | None = None
     wells: list[WellMetadataSummary] = Field(default_factory=list)
+    annotation_fields: list[WellAnnotationField] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
     labels: PlateMetadataLabels | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

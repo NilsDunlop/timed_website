@@ -19,7 +19,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
+
 from .. import __version__
+from ..errors import unprocessable
 from ..mask_catalogue import MaskModel
 from ..mask_reader import (
     DecodedMask,
@@ -28,12 +31,15 @@ from ..mask_reader import (
     MaskReader,
     MaskRequestError,
 )
+from ..models import PlateExperimentSummary, PlateMetadataResponse
 from ..omezarr import (
     OmeZarrError,
     VirtualResource,
     collection_resource,
+    collection_well_inventory,
     timed_field_geometry,
 )
+from ..plate_metadata import OPERA_PLATE_IDS, PlateMetadataError, opera_acquisition
 from ..timed_mask_config import MaskLayout
 from ..timed_mask_layout import TimedMaskFolder, plate_folders
 from ..timed_masks import TimedMaskArray, confined, has_array, read_plane
@@ -277,6 +283,41 @@ class TimedMaskSource:
 
 class TimedCollectionReader(NativeStoreReader):
     """A TIMED plate folder; each field appears as a virtual OME-Zarr group."""
+
+    async def metadata(self) -> PlateMetadataResponse:
+        stem = self.dataset.path.name.removesuffix(".zarr")
+        plate_id = OPERA_PLATE_IDS.get(stem)
+        catalog = self.ctx.metadata_catalog
+        if plate_id is None:
+            return await super().metadata()
+
+        def load_metadata() -> PlateMetadataResponse:
+            metadata = PlateMetadataResponse(available=False)
+            if catalog is not None:
+                imaged_wells, dimensions = collection_well_inventory(self.dataset.path)
+                metadata = catalog.for_opera_plate(stem, dimensions)
+                if metadata.wells:
+                    wells = [
+                        well.model_copy(update={"has_images": well.well in imaged_wells})
+                        for well in metadata.wells
+                    ]
+                    metadata = metadata.model_copy(update={"wells": wells})
+
+            acquisition = opera_acquisition(self.dataset.path)
+            if acquisition is None:
+                return metadata
+            plate = metadata.plate or PlateExperimentSummary(plate_id=plate_id)
+            return metadata.model_copy(
+                update={
+                    "available": True,
+                    "plate": plate.model_copy(update={"acquisition": acquisition}),
+                }
+            )
+
+        try:
+            return await anyio.to_thread.run_sync(load_metadata)
+        except PlateMetadataError as exc:
+            raise unprocessable(exc) from exc
 
     def _virtual_resource(self, resource_path: str) -> VirtualResource | None:
         return collection_resource(self.dataset.path, resource_path)
