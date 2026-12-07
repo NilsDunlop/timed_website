@@ -248,7 +248,7 @@ def _real_timed_profile(path: Path, copy_root: Path) -> None:
     timed_collection: dict[str, object] = {
         "id": "timed",
         "title": "TIMED",
-        "description": "Live-cell time-lapse · PB100140_P2.1 · 48 h, hourly · 3 channels",
+        "description": "Live-cell time-lapse",
         "path": str(data_root),
         "default": True,
     }

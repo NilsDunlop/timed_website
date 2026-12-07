@@ -103,10 +103,7 @@ def test_browser_runner_writes_real_timed_copy_profile(tmp_path: Path) -> None:
                     {
                         "id": "timed",
                         "title": "TIMED",
-                        "description": (
-                            "Live-cell time-lapse · PB100140_P2.1 · "
-                            "48 h, hourly · 3 channels"
-                        ),
+                        "description": "Live-cell time-lapse",
                         "path": str(copy_root / "zarr"),
                         "default": True,
                     }
