@@ -12,8 +12,10 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path, PurePosixPath
 from sys import float_info
+from threading import Lock
 from typing import Any, Literal
 
 from .file_memo import FileMemo
@@ -53,8 +55,31 @@ _OPERA_CHANNEL_PRESET = {
 
 type CollectionField = tuple[str, str, int, Path]
 
+
+def _has_collection_header(path: Path) -> bool:
+    return (path / "zarr.json").is_file() or (path / ".zarray").is_file()
+
+
+@dataclass(slots=True)
+class _CollectionInventory:
+    entries: tuple[CollectionField, ...]
+    pending: set[Path]
+    lock: Lock = dataclass_field(default_factory=Lock)
+
+    def fields(self) -> tuple[CollectionField, ...]:
+        pending = self.pending
+        if pending:
+            with self.lock:
+                # Completing a nested header does not touch the plate folder's mtime.
+                self.pending = {path for path in self.pending if not _has_collection_header(path)}
+                pending = self.pending
+        if not pending:
+            return self.entries
+        return tuple(entry for entry in self.entries if entry[3] not in pending)
+
+
 _METADATA_FILES: FileMemo[dict[str, Any]] = FileMemo(max_entries=4096)
-_COLLECTION_FIELDS: FileMemo[tuple[CollectionField, ...]] = FileMemo(max_entries=256)
+_COLLECTION_FIELDS: FileMemo[_CollectionInventory] = FileMemo(max_entries=256)
 
 
 class OmeZarrError(ValueError):
@@ -347,31 +372,29 @@ def timed_field_geometry(path: Path) -> tuple[tuple[int, ...], tuple[int, ...]]:
     return tuple(metadata["shape"]), tuple(metadata["attributes"]["timed"]["t_indices"])
 
 
-def _collection_fields(path: Path) -> list[CollectionField]:
+def _collection_fields(path: Path) -> tuple[CollectionField, ...]:
     """A TIMED plate's fields, memoised while the plate folder keeps its identity.
 
     Adding, removing or replacing a field changes the folder's modification
     time, so the folder is listed again on the next request.
     """
-    return list(_COLLECTION_FIELDS.get(path, path, lambda: tuple(_scan_collection(path))))
+    return _COLLECTION_FIELDS.get(path, path, lambda: _scan_collection(path)).fields()
 
 
 def collection_well_inventory(store: Path) -> tuple[set[str], tuple[int, int] | None]:
-    """Canonical imaged well addresses and the physical dimensions they fit."""
+    """Canonical imaged well addresses and the plate's declared physical dimensions."""
     wells = {(row, int(column)) for row, column, _site, _field in _collection_fields(store)}
-    return {f"{row}{column:02d}" for row, column in wells}, _collection_dimensions(store, wells)
+    return {f"{row}{column:02d}" for row, column in wells}, _timed_plate_dimensions(store)
 
 
-def _scan_collection(path: Path) -> list[CollectionField]:
+def _scan_collection(path: Path) -> _CollectionInventory:
     fields: list[CollectionField] = []
+    pending: set[Path] = set()
     try:
         resolved_path = path.resolve(strict=True)
-    except OSError:
-        return fields
-    try:
         children = sorted(path.iterdir(), key=lambda child: child.name.casefold())
     except OSError:
-        return fields
+        return _CollectionInventory((), pending)
     for child in children:
         match = FIELD_NAME.fullmatch(child.name)
         if match is None or not child.is_dir():
@@ -389,7 +412,9 @@ def _scan_collection(path: Path) -> list[CollectionField]:
                 child,
             )
         )
-    return fields
+        if not _has_collection_header(child):
+            pending.add(child)
+    return _CollectionInventory(tuple(fields), pending)
 
 
 def inspect_store(path: Path) -> StoreDescriptor | None:
@@ -598,7 +623,8 @@ def _opera_channels(attributes: dict[str, Any], names: list[str]) -> list[Channe
         if not isinstance(source_channel, dict) or source_channel.get("label", name) != name:
             source_channel = {}
         saved_active = source_channel.get("active")
-        if active is True and isinstance(saved_active, bool):
+        # Brightfield's explicitly inactive preset wins on first open.
+        if active is not False and isinstance(saved_active, bool):
             active = saved_active
         channels.append(
             ChannelSummary(

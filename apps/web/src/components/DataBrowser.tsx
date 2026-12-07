@@ -20,6 +20,7 @@ import {
   readCollectionPreference,
   writeCollectionPlace,
   writeCollectionPreference,
+  type CollectionPlace,
   type DataCollection,
 } from "../lib/collectionNavigation";
 import { fieldSiteId } from "../lib/fieldPath";
@@ -71,8 +72,10 @@ type WellSelection = {
   fields: Field[];
   fieldPath: string;
   channelLabels: string[];
+  opera: boolean;
   timepointCount: number;
 };
+type RestoredWell = { selection: WellSelection | null; inspectedWell?: string };
 type ViewerSource = {
   datasetId: string;
   imagePath: string;
@@ -179,9 +182,11 @@ function ComparisonTray({
 }) {
   if (wells.length === 0) return null;
   const singleTimepoint = wells.every((well) => well.timepointCount <= 1);
+  // Opera's selected field headers are checked by Viewer. The plate summary
+  // carries only the first image's channel order.
   const channelMismatch = wells
     .slice(1)
-    .some((well) =>
+    .some((well) => !(wells[0].opera && well.opera) &&
       !channelLabelsMatch(wells[0].channelLabels, well.channelLabels),
     );
   return (
@@ -480,7 +485,10 @@ export default function DataBrowser() {
               );
               if (!active) return;
               if (history.length > 0) {
-                await restoreComparisonTray(history, linked, canonicalCollectionPath ?? collection.path, collection, restored);
+                await restoreComparisonTray(
+                  history, linked, canonicalCollectionPath ?? collection.path, collection,
+                  restored?.selection ?? null,
+                );
               }
               if (nextProfileId) {
                 writeCollectionPlace(
@@ -489,8 +497,9 @@ export default function DataBrowser() {
                   collection.id,
                   {
                     datasetId: reopened.id,
-                    wellPath: restored?.path ?? null,
-                    fieldPath: restored?.fieldPath,
+                    wellPath: restored?.selection?.path ?? null,
+                    fieldPath: restored?.selection?.fieldPath,
+                    inspectedWell: restored?.inspectedWell,
                   },
                 );
               }
@@ -580,13 +589,13 @@ export default function DataBrowser() {
     clearMetadataFilters();
   }
 
-  function rememberPlace(datasetId: string, well: WellSelection | null) {
+  function rememberPlace(datasetId: string, well: WellSelection | null, inspectedWell?: string) {
     if (!profileId || !activeCollection) return;
     writeCollectionPlace(
       window.localStorage,
       profileId,
       activeCollection.id,
-      { datasetId, wellPath: well?.path ?? null, fieldPath: well?.fieldPath },
+      { datasetId, wellPath: well?.path ?? null, fieldPath: well?.fieldPath, inspectedWell },
     );
   }
 
@@ -656,7 +665,7 @@ export default function DataBrowser() {
       );
       if (activeCollection && isCurrent()) {
         replaceDataUrl(activeCollection.id, result.data.id);
-        rememberPlace(result.data.id, restored);
+        rememberPlace(result.data.id, restored?.selection ?? null, restored?.inspectedWell);
       }
     });
   }
@@ -718,7 +727,7 @@ export default function DataBrowser() {
       );
       if (activeCollection && isCurrent()) {
         replaceDataUrl(activeCollection.id, dataset.id);
-        rememberPlace(dataset.id, restored);
+        rememberPlace(dataset.id, restored?.selection ?? null, restored?.inspectedWell);
       }
     }, "plate");
   }
@@ -726,10 +735,10 @@ export default function DataBrowser() {
   async function selectDataset(
     dataset: Dataset,
     collection: DataCollection | null = activeCollection,
-    restorePlace: { wellPath: string | null; fieldPath?: string } | null = null,
+    restorePlace: CollectionPlace | null = null,
     carrySource: WellSelection | null = null,
     isCurrent = () => true,
-  ): Promise<WellSelection | null> {
+  ): Promise<RestoredWell | null> {
     const [datasetSummary, metadataResult] = await Promise.all([
       loadDatasetSummary(dataset.id),
       dataServerClient.GET("/api/datasets/{dataset_id}/metadata", {
@@ -745,6 +754,17 @@ export default function DataBrowser() {
     setMetadata(metadataResult.data ?? null);
     clearMetadataFilters();
 
+    const inspectedCoordinate = restorePlace?.inspectedWell && datasetSummary.kind === "plate"
+      ? plateWellUnion(datasetSummary, metadataResult.data?.wells ?? []).byAddress.get(restorePlace.inspectedWell)
+      : undefined;
+    const inspectedWell = inspectedCoordinate?.hasImages === false ? inspectedCoordinate.address : undefined;
+
+    function restoreFocus(selection: WellSelection | null): RestoredWell {
+      const path = inspectedWell ?? selection?.path;
+      setFocusedGridWell(path ? wellFocus(dataset.id, path) : null);
+      return { selection, inspectedWell };
+    }
+
     const priorPath = restorePlace?.wellPath ?? carrySource?.path;
     const priorAddress = priorPath ? canonicalWellAddress(priorPath) : undefined;
     const restoreWell = priorPath && datasetSummary.kind === "plate"
@@ -758,19 +778,15 @@ export default function DataBrowser() {
           well.datasetId === dataset.id && datasetSummary.wells.some((image) => image.path === well.path)
         ))
         : undefined;
-      setFocusedGridWell(inTray ? wellFocus(inTray.datasetId, inTray.path) : null);
       setWellHighlightMode(null);
-      return inTray ?? null;
+      return restoreFocus(inTray ?? null);
     }
     const restoreWellPath = restoreWell.path;
     const existing = selectedWells.find(
       (well) =>
         well.datasetId === dataset.id && well.path === restoreWellPath,
     );
-    if (existing) {
-      setFocusedGridWell(wellFocus(dataset.id, restoreWellPath));
-      return existing;
-    }
+    if (existing) return restoreFocus(existing);
     if (
       selectedWells.length >= MAX_COMPARISON_SOURCES &&
       (!carrySource ||
@@ -780,9 +796,8 @@ export default function DataBrowser() {
             well.path === carrySource.path,
         ))
     ) {
-      setFocusedGridWell(null);
       setWellHighlightMode(null);
-      return null;
+      return restoreFocus(null);
     }
     try {
       const carriedField = carrySource?.fields.find((field) => field.path === carrySource.fieldPath);
@@ -802,19 +817,15 @@ export default function DataBrowser() {
         MAX_COMPARISON_SOURCES,
       );
       if (!nextSelections) {
-        setFocusedGridWell(null);
         setWellHighlightMode(null);
-        return null;
+        return restoreFocus(null);
       }
       setSelectedWells(nextSelections);
-      setFocusedGridWell(wellFocus(dataset.id, restoreWellPath));
-      return restored;
+      return restoreFocus(restored);
     } catch {
-      if (isCurrent()) {
-        setFocusedGridWell(null);
-        setWellHighlightMode(null);
-      }
-      return null;
+      if (!isCurrent()) return null;
+      setWellHighlightMode(null);
+      return restoreFocus(null);
     }
   }
 
@@ -888,6 +899,7 @@ export default function DataBrowser() {
       fields,
       fieldPath: field.path,
       channelLabels,
+      opera: selectedImage?.auto_contrast === true,
       timepointCount,
     };
   }
@@ -896,7 +908,8 @@ export default function DataBrowser() {
     if (!selected || !summary) return;
     const image = coordinate.image;
     if (!image) {
-      setFocusedGridWell({ datasetId: selected.id, address: coordinate.address });
+      setFocusedGridWell(wellFocus(selected.id, coordinate.address));
+      rememberPlace(selected.id, currentDatasetWell(), coordinate.address);
       return;
     }
     const wellPath = image.path;
@@ -936,7 +949,7 @@ export default function DataBrowser() {
   function selectField(datasetId: string, wellPath: string, fieldPath: string) {
     const focused = currentDatasetWell();
     if (focused?.datasetId === datasetId && focused.path === wellPath) {
-      rememberPlace(datasetId, { ...focused, fieldPath });
+      rememberPlace(datasetId, { ...focused, fieldPath }, inspectedMetadataWell);
     }
     setSelectedWells((current) =>
       current.map((well) =>
@@ -966,15 +979,18 @@ export default function DataBrowser() {
       if (selected?.id === datasetId) {
         rememberPlace(datasetId, fallback ?? null);
       }
+    } else if (inspectedMetadataWell && selected?.id === datasetId) {
+      const fallback = remaining.find((well) => well.datasetId === datasetId);
+      rememberPlace(datasetId, fallback ?? null, inspectedMetadataWell);
     }
   }
 
   function clearSelectedWells() {
     setSelectedWells([]);
-    if (focusedCoordinate?.hasImages !== false) setFocusedGridWell(null);
+    if (!inspectedMetadataWell) setFocusedGridWell(null);
     setWellHighlightMode(null);
     if (selected && activeCollection) {
-      rememberPlace(selected.id, null);
+      rememberPlace(selected.id, null, inspectedMetadataWell);
     }
   }
 
@@ -987,6 +1003,7 @@ export default function DataBrowser() {
   const focusedCoordinate = focusedGridWell && focusedGridWell.datasetId === selected?.id
     ? plate.byAddress.get(focusedGridWell.address)
     : undefined;
+  const inspectedMetadataWell = focusedCoordinate?.hasImages === false ? focusedCoordinate.address : undefined;
   const focusedWellPath = focusedCoordinate?.address;
   const focusedWellMetadata = focusedCoordinate?.annotation;
   const opera = hasOperaAnnotations(metadata);

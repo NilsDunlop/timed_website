@@ -215,6 +215,7 @@ def test_linked_opera_acquisition_uses_the_physical_store_and_keeps_partial_fact
     result = _get(client, f"{urls[OVCAR]}/metadata")
     assert result["available"] is True
     assert result["wells"] == []
+    assert result["plate"]["plate_id"] == "OVCAR_48h_JUMP_CPDs"
     acquisition = result["plate"]["acquisition"]
     assert acquisition["plate_model"] == "OVCAR fixture model"
     assert acquisition["timepoint_count"] == 48
@@ -225,10 +226,13 @@ def test_linked_opera_acquisition_uses_the_physical_store_and_keeps_partial_fact
     assert acquisition["autofocus_enabled"] is None
     assert acquisition["plate_bottom_offset_mm"] is None
 
-    _write_annotations(parquet, OVCAR_C13, U2OS_C13)
-    assert _get(client, f"{urls[OVCAR]}/metadata")["plate"]["acquisition"] == acquisition
+    _write_annotations(parquet, OVCAR_C13, {**U2OS_C13, "plate_id": "OVCAR_48h_JUMP_CPDs"})
+    annotated = _get(client, f"{urls[OVCAR]}/metadata")
+    assert annotated["plate"]["plate_id"] == "OVCAR_48h_JUMP_CPDs"
+    assert annotated["plate"]["acquisition"] == acquisition
     result = _get(client, f"{urls[U2OS]}/metadata")
     assert result["wells"][0]["has_images"] is False
+    assert result["plate"]["plate_id"] == "U2OS_48h_JUMP_CPDs"
     partial = result["plate"]["acquisition"]
     assert partial["plate_model"] == "U2OS fixture model"
     assert partial["autofocus_enabled"] is False
@@ -440,6 +444,26 @@ def test_out_of_layout_opera_annotations_leave_the_physical_plate_and_images_ava
     field = _get(client, f"{urls[OVCAR]}/wells/C13")["fields"][0]["path"]
     dataset_id = urls[OVCAR].rsplit("/", 1)[-1]
     assert _get(client, f"/zarr/{dataset_id}/{field}/zarr.json")["node_type"] == "group"
+
+
+@pytest.mark.parametrize(
+    "opera_setup",
+    [{OVCAR: {"wellplate_type": {"Num_wells_y": 16, "Num_wells_x": 12}}}],
+    indirect=True,
+)
+def test_opera_annotation_validation_uses_declared_extent_despite_outlying_images(
+    opera_setup: OperaSetup,
+) -> None:
+    client, parquet, urls = opera_setup
+    _write_annotations(parquet, {**OVCAR_C13, "well": "B13"})
+
+    response = client.get(f"{urls[OVCAR]}/metadata")
+    assert response.status_code == 422, response.text
+    assert "'B13' outside the declared 16 × 12 plate layout" in response.json()["detail"]
+    summary = _get(client, f"{urls[OVCAR]}/summary")
+    assert "physical_layout" not in summary
+    assert summary["columns"] == ["13", "14", "15"]
+    assert _get(client, f"{urls[OVCAR]}/wells/C13")["fields"][0]["path"] == "C13_s1.zarr"
 
 
 def test_opera_metadata_refreshes_when_added_and_replaced(opera_setup: OperaSetup) -> None:

@@ -308,6 +308,65 @@ test("inspects the plate union with a full tray and opens the image-only well", 
   await disconnect(page);
 });
 
+test("restores metadata-only focus separately from the comparison tray", async ({ page }) => {
+  const reads = watchImageReads(page);
+  await openFixtureFolder(page);
+  await openPlate(page, u2os);
+  await well(page, "C14").click();
+  await chooseSite(card(page, u2os, "C14"), 5);
+  await well(page, "C15").click();
+  await chooseSite(card(page, u2os, "C15"), 3);
+
+  async function expectMetadataOnlyFocus() {
+    await expect(well(page, "C13")).toHaveAccessibleDescription(/inspected/i);
+    const metadata = page.getByTestId("plate-metadata");
+    await expect(metadata).toContainText("Aloxistatin");
+    await expect(metadata).toContainText("No images available");
+    await expect(card(page, u2os, "C13")).toHaveCount(0);
+  }
+
+  const beforeInspection = reads.length;
+  await well(page, "C13").click();
+  await expectMetadataOnlyFocus();
+  await chooseSite(card(page, u2os, "C14"), 2);
+  const compare = page.getByTestId("open-comparison");
+  const pair = ["C14_s2.zarr", "C15_s3.zarr"];
+  await expectLinkPaths(compare, pair);
+  expect(reads).toHaveLength(beforeInspection);
+
+  await page.reload();
+  await expectMetadataOnlyFocus();
+  await expectLinkPaths(compare, pair);
+  expect(reads.slice(beforeInspection).map((path) => path.split("/").at(-1)).sort())
+    .toEqual(["C14", "C15"]);
+
+  await compare.click();
+  await expect(page.getByTestId("viewer-status")).toHaveText("Images ready", { timeout: 60000 });
+  await page.goBack();
+  await expectMetadataOnlyFocus();
+  await expectLinkPaths(compare, pair);
+
+  await card(page, u2os, "C14").getByRole("button", { name: /^Remove / }).click();
+  await expectMetadataOnlyFocus();
+  const single = page.getByTestId("open-selected");
+  await expectLinkPaths(single, ["C15_s3.zarr"]);
+  await single.click();
+  await expect(page.getByTestId("viewer-status")).toHaveText("Image ready", { timeout: 60000 });
+  await page.getByRole("link", { name: /Back to data/i }).click();
+  await expectMetadataOnlyFocus();
+  await expectLinkPaths(single, ["C15_s3.zarr"]);
+  expect(reads.filter((path) => /\/wells\/C13$/.test(path))).toEqual([]);
+
+  const beforeClear = reads.length;
+  await page.getByRole("button", { name: "Clear tray" }).click();
+  await expectMetadataOnlyFocus();
+  await page.reload();
+  await expectMetadataOnlyFocus();
+  await expect(page.getByTestId("well-selection")).toHaveCount(0);
+  expect(reads).toHaveLength(beforeClear);
+  await disconnect(page);
+});
+
 for (const width of [1440, 720]) {
   test(`shares a keyboard-accessible treatment finder with a collapsed disclosure at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

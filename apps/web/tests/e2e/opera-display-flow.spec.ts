@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import type { Summary } from "../../src/lib/viewerSources";
 import { connect, disconnect, expect, test } from "./fixtures";
 
 const labels = [
@@ -60,6 +61,18 @@ function isRed(rgb: number[]) {
 
 test("Opera opens with painted fluorescence and routes each display control to its stored plane", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  let reorderedSummary = false;
+  await page.route(/\/backend\/api\/datasets\/[^/]+\/summary$/, async (route) => {
+    const response = await route.fetch();
+    const summary: Summary = await response.json();
+    if (summary.kind !== "plate" || summary.name !== "KURA_OVCAR_48h_JUMP_CPDs.zarr" || !summary.first_image) {
+      await route.fulfill({ response });
+      return;
+    }
+    reorderedSummary = true;
+    const first_image = { ...summary.first_image, channels: summary.first_image.channels.toReversed() };
+    await route.fulfill({ response, json: { ...summary, first_image } });
+  });
   await connect(page, "local-datasets", { dataset: "timed" });
   await page.getByRole("link", { name: "Data", exact: true }).click();
   const fileList = page.locator(".file-list li");
@@ -71,6 +84,8 @@ test("Opera opens with painted fluorescence and routes each display control to i
     await expect(page.getByRole("heading", { level: 2, name: `P1.${plate}`, exact: true })).toBeVisible();
     await page.getByRole("button", { name: `Well ${well}`, exact: true }).click();
   }
+  expect(reorderedSummary).toBe(true);
+  await expect(page.getByTestId("open-comparison")).toHaveAttribute("href", /\/view\?/);
   await page.getByTestId("open-comparison").click();
   await expect(page.getByTestId("viewer-status")).toHaveText("Images ready", { timeout: 60_000 });
 

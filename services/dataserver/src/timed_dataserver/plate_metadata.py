@@ -32,7 +32,10 @@ from .plate_axes import plate_row_name
 DATASET_NAME = re.compile(
     r"^(?P<barcode>[A-Za-z]+\d+)_(?P<plate>P(?P<series>\d+)\.(?P<replicate>\d+))$"
 )
-OPERA_PLATES = frozenset({"KURA_OVCAR_48h_JUMP_CPDs", "KURA_U2OS_48h_JUMP_CPDs"})
+OPERA_PLATE_IDS = {
+    "KURA_OVCAR_48h_JUMP_CPDs": "OVCAR_48h_JUMP_CPDs",
+    "KURA_U2OS_48h_JUMP_CPDs": "U2OS_48h_JUMP_CPDs",
+}
 _OPERA_WELL = re.compile(r"([A-Za-z]+)([0-9]+)")
 _OPERA_PARQUET = "timed_moac_plate_metadata.parquet"
 _OPERA_SUMMARY_COLUMNS = (
@@ -46,7 +49,6 @@ _OPERA_SUMMARY_COLUMNS = (
     "target",
     "pathway",
     "mechanism_of_action",
-    "plate_id",
     "plate_series",
     "plate_replicate",
     "plate_barcode",
@@ -323,7 +325,7 @@ def _opera_annotations(
     return PlateMetadataResponse(
         available=True,
         plate=PlateExperimentSummary(
-            plate_id=_text(_common_value(rows, "plate_id")) or stem,
+            plate_id=OPERA_PLATE_IDS[stem],
             plate_series=_text(_common_value(rows, "plate_series")),
             plate_replicate=_int(_common_value(rows, "plate_replicate")),
             plate_barcode=_text(_common_value(rows, "plate_barcode")),
@@ -353,7 +355,7 @@ class PlateMetadataCatalog:
         if not self.root.is_dir():
             raise PlateMetadataError(f"Metadata root does not exist: {self.root}")
         self._cache: dict[str, PlateMetadataResponse] = {}
-        self._opera_cache = FileMemo[PlateMetadataResponse](max_entries=len(OPERA_PLATES))
+        self._opera_cache = FileMemo[PlateMetadataResponse](max_entries=len(OPERA_PLATE_IDS))
         self._guard = RootGuard((self.root,))
 
     def for_opera_plate(

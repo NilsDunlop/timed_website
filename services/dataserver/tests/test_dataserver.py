@@ -690,8 +690,14 @@ def test_opera_collection_labels_scale_and_stored_pixels(
     np.testing.assert_array_equal(served[crop], expected[crop])
 
 
+@pytest.mark.parametrize(
+    "unmapped_active",
+    [None, False, True],
+    ids=["preset", "unmapped-off", "unmapped-on"],
+)
 def test_opera_preset_follows_field_names_and_keeps_valid_saved_display_values(
     tmp_path: Path,
+    unmapped_active: bool | None,
 ) -> None:
     plate = tmp_path / "opera.zarr"
     field = plate / "C04_s1.zarr"
@@ -700,6 +706,8 @@ def test_opera_preset_follows_field_names_and_keeps_valid_saved_display_values(
     metadata = json.loads(path.read_text(encoding="utf-8"))
     attributes = metadata["attributes"]
     stored_names = [OPERA_CHANNEL_NAMES[index] for index in (4, 0, 2, 1, 3)]
+    if unmapped_active is not None:
+        stored_names[-1] = "Unmapped fluorescence"
     attributes["timed"]["channel_names"] = stored_names
     window = {"min": 0, "max": 65535, "start": 140, "end": 500}
     attributes["ome"] = {
@@ -709,7 +717,11 @@ def test_opera_preset_follows_field_names_and_keeps_valid_saved_display_values(
                 {"label": stored_names[1], "window": window, "active": False},
                 {"label": stored_names[2], "window": {**window, "start": 501}, "active": "false"},
                 {"label": stored_names[0], "window": window, "active": False},
-                {"label": stored_names[4], "window": {**window, "end": 65536}},
+                {
+                    "label": stored_names[4],
+                    "window": {**window, "end": 65536},
+                    "active": unmapped_active,
+                },
             ]
         }
     }
@@ -727,8 +739,10 @@ def test_opera_preset_follows_field_names_and_keeps_valid_saved_display_values(
         facade_channels = group.json()["attributes"]["ome"]["omero"]["channels"]
 
     assert [channel["name"] for channel in channels] == stored_names
-    assert [channel["display_order"] for channel in channels] == [2, 0, 1, 3, 4]
-    expected_active = [False, False, True, True, True]
+    last_order = 4 if unmapped_active is None else None
+    last_active = True if unmapped_active is None else unmapped_active
+    assert [channel.get("display_order") for channel in channels] == [2, 0, 1, 3, last_order]
+    expected_active = [False, False, True, True, last_active]
     expected_windows = [window, window, None, None, None]
     assert [channel["active"] for channel in channels] == expected_active
     assert [channel["window"] for channel in channels] == expected_windows

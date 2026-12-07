@@ -125,7 +125,10 @@ function SpatialSitePicker({ options, value, pane, well, disabled, onChange }: {
         aria-label={`Choose a site for ${context}`}
         onToggle={(event) => setOpen(event.newState === "open")}
         onBlur={(event) => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          if (
+            event.relatedTarget && event.relatedTarget !== trigger.current &&
+            !event.currentTarget.contains(event.relatedTarget)
+          ) {
             event.currentTarget.hidePopover();
           }
         }}

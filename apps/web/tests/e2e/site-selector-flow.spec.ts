@@ -186,6 +186,11 @@ for (const width of [1440, 720]) {
     await expectClosed(card, 5);
     await expect(card.getByRole("button", { name: /^Remove / })).toBeFocused();
     await openPicker(card);
+    await expect(radio(card, lowerRight)).toBeFocused();
+    await trigger(card).click();
+    await expectClosed(card, 5);
+    await expect(trigger(card)).toBeFocused();
+    await openPicker(card);
     const outside = page.getByRole("button", { name: "Selection help" });
     await outside.click();
     await expectClosed(card, 5);

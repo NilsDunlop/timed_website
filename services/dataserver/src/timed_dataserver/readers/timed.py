@@ -39,7 +39,7 @@ from ..omezarr import (
     collection_well_inventory,
     timed_field_geometry,
 )
-from ..plate_metadata import OPERA_PLATES, PlateMetadataError, opera_acquisition
+from ..plate_metadata import OPERA_PLATE_IDS, PlateMetadataError, opera_acquisition
 from ..timed_mask_config import MaskLayout
 from ..timed_mask_layout import TimedMaskFolder, plate_folders
 from ..timed_masks import TimedMaskArray, confined, has_array, read_plane
@@ -286,8 +286,9 @@ class TimedCollectionReader(NativeStoreReader):
 
     async def metadata(self) -> PlateMetadataResponse:
         stem = self.dataset.path.name.removesuffix(".zarr")
+        plate_id = OPERA_PLATE_IDS.get(stem)
         catalog = self.ctx.metadata_catalog
-        if stem not in OPERA_PLATES:
+        if plate_id is None:
             return await super().metadata()
 
         def load_metadata() -> PlateMetadataResponse:
@@ -305,7 +306,7 @@ class TimedCollectionReader(NativeStoreReader):
             acquisition = opera_acquisition(self.dataset.path)
             if acquisition is None:
                 return metadata
-            plate = metadata.plate or PlateExperimentSummary(plate_id=stem.removeprefix("KURA_"))
+            plate = metadata.plate or PlateExperimentSummary(plate_id=plate_id)
             return metadata.model_copy(
                 update={
                     "available": True,
