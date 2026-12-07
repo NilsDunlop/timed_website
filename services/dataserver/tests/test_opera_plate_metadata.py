@@ -96,10 +96,13 @@ type OperaSetup = tuple[TestClient, Path, dict[str, str]]
 
 
 @pytest.fixture
-def opera_setup(tmp_path: Path, write_audit: WriteAudit) -> Iterator[OperaSetup]:
+def opera_setup(
+    tmp_path: Path, write_audit: WriteAudit, request: pytest.FixtureRequest
+) -> Iterator[OperaSetup]:
     data = tmp_path / "data"
     metadata = tmp_path / "metadata"
     metadata.mkdir()
+    configs = getattr(request, "param", {})
     sites = {
         OVCAR: [("C13", 1), ("C13", 3), ("C14", 1), ("C15", 1)],
         U2OS: [("C14", 2), ("C14", 4), ("C16", 1)],
@@ -124,7 +127,7 @@ def opera_setup(tmp_path: Path, write_audit: WriteAudit) -> Iterator[OperaSetup]
             )
         write_json(
             data / f"{plate}.zarr" / "acquisition_config.json",
-            {"wellplate_type": {"Num_wells_x": 24, "Num_wells_y": 16}},
+            {"wellplate_type": {"Num_wells_x": 24, "Num_wells_y": 16}, **configs.get(plate, {})},
         )
     write_audit.watch(data)
 
@@ -160,6 +163,80 @@ def _get(client: TestClient, url: str) -> dict[str, Any]:
     response = client.get(url)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.parametrize(
+    "opera_setup",
+    [
+        {
+            OVCAR: {
+                "source": "opera",
+                "plate_name": OVCAR,
+                "wellplate_type": {
+                    "Model_name": "OVCAR fixture model",
+                    "Num_wells_x": 24,
+                    "Num_wells_y": 16,
+                    "BottomSafePosZ_mm": 0.21,
+                    "BottomThickness_mm": 0.19,
+                },
+                "stage_xy_frame": (
+                    "well_relative: field centre minus well centre, mm; "
+                    "x toward higher column numbers, y toward higher row letters"
+                ),
+                "grid": {
+                    "num_fields": 5,
+                    "num_t": 48,
+                    "interval_s_median": 3600.2,
+                    "fields": [
+                        {"site": site, "x_mm": x, "y_mm": y}
+                        for site, (x, y) in enumerate(
+                            [(0, 0), (-0.5, -0.75), (0.5, -0.75), (-0.5, 0.75), (0.5, 0.75)], 1
+                        )
+                    ],
+                },
+                "autofocus": "not recorded",
+                "channels": [{"name": name, "active": False} for name in CHANNEL_NAMES],
+            },
+            U2OS: {
+                "source": "opera",
+                "plate_name": U2OS,
+                "autofocus_enabled": False,
+                "wellplate_type": {"Model_name": "U2OS fixture model", "Offset_bottom_mm": 0},
+                "grid": {"num_t": "unknown", "interval_s_median": 120.5},
+            },
+        },
+    ],
+    indirect=True,
+)
+def test_linked_opera_acquisition_uses_the_physical_store_and_keeps_partial_facts(
+    opera_setup: OperaSetup,
+) -> None:
+    client, parquet, urls = opera_setup
+    result = _get(client, f"{urls[OVCAR]}/metadata")
+    assert result["available"] is True
+    assert result["wells"] == []
+    acquisition = result["plate"]["acquisition"]
+    assert acquisition["plate_model"] == "OVCAR fixture model"
+    assert acquisition["timepoint_count"] == 48
+    assert acquisition["interval_minutes"] == pytest.approx(3600.2 / 60)
+    assert acquisition["sites_per_well"] == 5
+    assert acquisition["site_center_to_corner_mm"] == {"x_mm": 0.5, "y_mm": 0.75}
+    assert acquisition["channels"] == [{"name": name} for name in CHANNEL_NAMES]
+    assert acquisition["autofocus_enabled"] is None
+    assert acquisition["plate_bottom_offset_mm"] is None
+
+    _write_annotations(parquet, OVCAR_C13, U2OS_C13)
+    assert _get(client, f"{urls[OVCAR]}/metadata")["plate"]["acquisition"] == acquisition
+    result = _get(client, f"{urls[U2OS]}/metadata")
+    assert result["wells"][0]["has_images"] is False
+    partial = result["plate"]["acquisition"]
+    assert partial["plate_model"] == "U2OS fixture model"
+    assert partial["autofocus_enabled"] is False
+    assert partial["plate_bottom_offset_mm"] == 0
+    assert partial["timepoint_count"] is None
+    assert partial["interval_minutes"] == pytest.approx(120.5 / 60)
+    assert partial["sites_per_well"] is None
+    assert "site_center_to_corner_mm" not in partial
 
 
 def test_opera_metadata_joins_plate_and_well_addresses_and_reports_coverage(

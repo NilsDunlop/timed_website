@@ -31,7 +31,7 @@ from ..mask_reader import (
     MaskReader,
     MaskRequestError,
 )
-from ..models import PlateMetadataResponse
+from ..models import PlateExperimentSummary, PlateMetadataResponse
 from ..omezarr import (
     OmeZarrError,
     VirtualResource,
@@ -39,7 +39,7 @@ from ..omezarr import (
     collection_well_inventory,
     timed_field_geometry,
 )
-from ..plate_metadata import OPERA_PLATES, PlateMetadataError
+from ..plate_metadata import OPERA_PLATES, PlateMetadataError, opera_acquisition
 from ..timed_mask_config import MaskLayout
 from ..timed_mask_layout import TimedMaskFolder, plate_folders
 from ..timed_masks import TimedMaskArray, confined, has_array, read_plane
@@ -287,19 +287,31 @@ class TimedCollectionReader(NativeStoreReader):
     async def metadata(self) -> PlateMetadataResponse:
         stem = self.dataset.path.name.removesuffix(".zarr")
         catalog = self.ctx.metadata_catalog
-        if catalog is None or stem not in OPERA_PLATES:
+        if stem not in OPERA_PLATES:
             return await super().metadata()
 
         def load_metadata() -> PlateMetadataResponse:
-            imaged_wells, dimensions = collection_well_inventory(self.dataset.path)
-            metadata = catalog.for_opera_plate(stem, dimensions)
-            if not metadata.wells:
+            metadata = PlateMetadataResponse(available=False)
+            if catalog is not None:
+                imaged_wells, dimensions = collection_well_inventory(self.dataset.path)
+                metadata = catalog.for_opera_plate(stem, dimensions)
+                if metadata.wells:
+                    wells = [
+                        well.model_copy(update={"has_images": well.well in imaged_wells})
+                        for well in metadata.wells
+                    ]
+                    metadata = metadata.model_copy(update={"wells": wells})
+
+            acquisition = opera_acquisition(self.dataset.path)
+            if acquisition is None:
                 return metadata
-            wells = [
-                well.model_copy(update={"has_images": well.well in imaged_wells})
-                for well in metadata.wells
-            ]
-            return metadata.model_copy(update={"wells": wells})
+            plate = metadata.plate or PlateExperimentSummary(plate_id=stem.removeprefix("KURA_"))
+            return metadata.model_copy(
+                update={
+                    "available": True,
+                    "plate": plate.model_copy(update={"acquisition": acquisition}),
+                }
+            )
 
         try:
             return await anyio.to_thread.run_sync(load_metadata)

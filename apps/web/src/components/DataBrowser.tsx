@@ -990,7 +990,8 @@ export default function DataBrowser() {
   const focusedWellPath = focusedCoordinate?.address;
   const focusedWellMetadata = focusedCoordinate?.annotation;
   const opera = hasOperaAnnotations(metadata);
-  const useTreatmentFinder = metadata?.available && (opera || !metadata.labels);
+  const useTreatmentFinder = metadata?.available && Boolean(metadata.wells?.length) &&
+    (opera || !metadata.labels);
   const hasUnreportedMoa = opera && (metadata?.wells ?? []).some(
     (well) => well.is_control === false && !well.moa?.trim(),
   );

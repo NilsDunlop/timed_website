@@ -396,6 +396,11 @@ class AcquisitionChannelSummary(ApiModel):
     name: str
 
 
+class SiteCornerOffsetsSummary(ApiModel):
+    x_mm: float
+    y_mm: float
+
+
 class PlateAcquisitionSummary(ApiModel):
     project_name: str | None = None
     configuration_timestamp: str | None = None
@@ -406,6 +411,14 @@ class PlateAcquisitionSummary(ApiModel):
     sites_per_well: int | None = None
     site_spacing_x_mm: float | None = None
     site_spacing_y_mm: float | None = None
+    site_center_to_corner_mm: SiteCornerOffsetsSummary | None = Field(
+        default=None,
+        description=(
+            "X and Y distances in mm from the centre site to each corner of a five-site layout."
+        ),
+        exclude_if=lambda value: value is None,
+        json_schema_extra=_omit_excluded_default,
+    )
     timepoint_count: int | None = None
     interval_minutes: float | None = None
     channels: list[AcquisitionChannelSummary] = Field(default_factory=list)

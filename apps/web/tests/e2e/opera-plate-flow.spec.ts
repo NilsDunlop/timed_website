@@ -24,6 +24,10 @@ function metadataValue(scope: Locator, label: string) {
   return scope.getByRole("term").filter({ hasText: new RegExp(`^${label}$`) }).locator("..").locator("dd");
 }
 
+function acquisitionDetails(metadata: Locator) {
+  return metadata.getByText("Acquisition", { exact: true }).locator("..");
+}
+
 async function expectCuratedPlateRows(page: Page, name: string) {
   const browse = page.getByRole("region", { name: "Browse plates", exact: true })
     .getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
@@ -177,6 +181,20 @@ for (const width of [1440, 720]) {
     await openPlate(page, u2os);
     await expectCuratedPlateRows(page, u2os);
 
+    const metadata = page.getByTestId("plate-metadata");
+    const acquisition = acquisitionDetails(metadata);
+    const acquisitionToggle = acquisition.locator("summary");
+    await expect(acquisitionToggle).toBeVisible();
+    await expect(acquisition).not.toHaveAttribute("open", "");
+    await acquisitionToggle.press("Enter");
+    await expect(acquisition.getByRole("term")).toHaveText(["Sites per well", "Site layout"]);
+    await expect(metadataValue(acquisition, "Sites per well")).toHaveText("5");
+    const siteLayout = metadataValue(acquisition, "Site layout");
+    await expect(siteLayout).toContainText("Centre and four corners");
+    await expect(siteLayout).toContainText("0.640846 mm along each axis");
+    await expect(acquisition.getByRole("listitem")).toHaveCount(0);
+    await acquisitionToggle.press("Enter");
+
     const coverage = page.locator(".summary-panel > .status-grid");
     await expect(coverage.locator("dt")).toHaveText(["Format", "Annotated wells", "Imaged wells", "Metadata only"]);
     await expect(coverage.locator("dd")).toHaveText(["OME-Zarr 0.5 · Zarr v3", "4", "3", "2"]);
@@ -200,7 +218,6 @@ for (const width of [1440, 720]) {
     expect(reads).toEqual([]);
 
     await well(page, "C14").click();
-    const metadata = page.getByTestId("plate-metadata");
     const wellFacts = metadata.locator(".well-metadata-grid");
     const cellLine = wellFacts.getByText("U2OS", { exact: true });
     await expect(cellLine).toBeVisible();
@@ -228,6 +245,10 @@ for (const width of [1440, 720]) {
     await well(page, "C13").press("Enter");
     await expect(page.getByTestId("plate-metadata")).toContainText("Aloxistatin");
     await expect(page.getByTestId("plate-metadata")).toContainText("No images available");
+    await expect(acquisitionToggle).toBeVisible();
+    await acquisitionToggle.press("Enter");
+    await expect(metadataValue(acquisition, "Sites per well")).toHaveText("5");
+    await expect(siteLayout).toContainText("0.640846 mm along each axis");
     await expect(page.getByLabel("Well color legend").getByText(/Metadata only$/)).toBeVisible();
     await expect(card(page, u2os, "C13")).toHaveCount(0);
     await expectLinkPaths(page.getByTestId("open-selected"), ["C14_s5.zarr"]);
@@ -305,6 +326,27 @@ for (const width of [1440, 720]) {
     await openData(page);
     await openPlate(page, "test_plate");
     await expectCuratedPlateRows(page, "test_plate");
+    const acquisition = acquisitionDetails(details);
+    const acquisitionToggle = acquisition.locator("summary");
+    await expect(acquisitionToggle).toBeVisible();
+    await expect(acquisition).not.toHaveAttribute("open", "");
+    await acquisitionToggle.press("Enter");
+    const uppsalaAcquisition = [
+      ["Plate model", "TIMED · Synthetic 4-well plate"],
+      ["Time course", "6 timepoints · 60 min interval"],
+      ["Sites per well", "2"],
+      ["Site spacing", "0.8 × 0.8 mm"],
+      ["Autofocus", "Yes"],
+      ["Bottom offset", "0.5 mm"],
+    ];
+    await expect(acquisition.getByRole("term")).toHaveText(uppsalaAcquisition.map(([label]) => label));
+    for (const [label, value] of uppsalaAcquisition) {
+      await expect(metadataValue(acquisition, label)).toHaveText(value);
+    }
+    await expect(acquisition.getByRole("listitem")).toHaveText(
+      [405, 505, 625].map((wavelength) => `Fluorescence ${wavelength} nm Ex`),
+    );
+    await acquisitionToggle.press("Enter");
     await expectFinderLayout(page, finder, width);
     await expect(lines.getByRole("option")).toHaveText(["All cell lines", "Synthetic cells"]);
     await expect(lines).toHaveValue("");
@@ -320,6 +362,7 @@ for (const width of [1440, 720]) {
     await expect(well(page, "A2")).toHaveClass(/well-dimmed/);
     await well(page, "A1").press("Enter");
     await expect(details).toContainText("Compound Alpha · 1.25 µM");
+    await expect(acquisitionToggle).toBeVisible();
     const biology = details.locator("details").filter({ hasText: "Biological annotation" });
     await biology.locator("summary").press("Enter");
     for (const [label, value] of [

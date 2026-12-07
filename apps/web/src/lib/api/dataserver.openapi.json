@@ -1459,6 +1459,17 @@
             ],
             "title": "Project Name"
           },
+          "site_center_to_corner_mm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteCornerOffsetsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "X and Y distances in mm from the centre site to each corner of a five-site layout."
+          },
           "site_spacing_x_mm": {
             "anyOf": [
               {
@@ -2577,6 +2588,25 @@
           "dtype"
         ],
         "title": "ResolutionLevel",
+        "type": "object"
+      },
+      "SiteCornerOffsetsSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "x_mm": {
+            "title": "X Mm",
+            "type": "number"
+          },
+          "y_mm": {
+            "title": "Y Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x_mm",
+          "y_mm"
+        ],
+        "title": "SiteCornerOffsetsSummary",
         "type": "object"
       },
       "SitePositionFixSummary": {

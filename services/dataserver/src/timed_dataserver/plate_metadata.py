@@ -7,6 +7,7 @@ import json
 import math
 import re
 from pathlib import Path
+from sys import float_info
 from typing import Any
 
 import pyarrow as pa
@@ -19,9 +20,11 @@ from .models import (
     PlateAcquisitionSummary,
     PlateExperimentSummary,
     PlateMetadataResponse,
+    SiteCornerOffsetsSummary,
     WellAnnotationValue,
     WellMetadataSummary,
 )
+from .omezarr import opera_stage_positions_mm, opera_store_config
 from .opera_annotation_fields import OPERA_ANNOTATION_FIELDS, opera_annotation_values
 from .paths import PathForbiddenError, PathNotFoundError, RootGuard, error_reason
 from .plate_axes import plate_row_name
@@ -117,17 +120,47 @@ def _acquisition(path: Path, label: str) -> PlateAcquisitionSummary:
         ) from exc
     if not isinstance(value, dict):
         raise PlateMetadataError(f"Acquisition metadata is not a JSON object: {label}")
+    return _acquisition_summary(value)
 
+
+def _compact_number(value: object) -> float | None:
+    if type(value) in (int, float) and -float_info.max <= value <= float_info.max:
+        return float(value)
+    return None
+
+
+def _compact_count(value: object) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
+def _compact_text(value: object) -> str | None:
+    return _text(value) if isinstance(value, str) else None
+
+
+def _center_to_corner_mm(config: dict[str, Any]) -> SiteCornerOffsetsSummary | None:
+    positions = set(opera_stage_positions_mm(config).values())
+    if len(positions) != 5 or (0, 0) not in positions:
+        return None
+    x = max(position[0] for position in positions)
+    y = max(position[1] for position in positions)
+    if positions == {(0, 0), (x, y), (x, -y), (-x, y), (-x, -y)}:
+        return SiteCornerOffsetsSummary(x_mm=x, y_mm=y)
+    return None
+
+
+def _acquisition_summary(value: dict[str, Any], *, opera: bool = False) -> PlateAcquisitionSummary:
     grid = _mapping(value.get("grid"))
     plate_type = _mapping(value.get("wellplate_type"))
+    number = _compact_number if opera else _float
+    text = _compact_text if opera else _text
     channels = []
     raw_channels = value.get("channels")
     if isinstance(raw_channels, list):
         for raw_channel in raw_channels:
             channel = _mapping(raw_channel)
-            if not channel or channel.get("enabled") is False:
+            if not channel or (not opera and channel.get("enabled") is False):
                 continue
-            name = _text(channel.get("name"))
+            name = text(channel.get("name"))
             if name is None:
                 continue
             channels.append(
@@ -136,26 +169,48 @@ def _acquisition(path: Path, label: str) -> PlateAcquisitionSummary:
                 )
             )
 
-    num_x = _int(grid.get("num_x"))
-    num_y = _int(grid.get("num_y"))
+    if opera:
+        sites_per_well = _compact_count(grid.get("num_fields"))
+        timepoint_count = _compact_count(grid.get("num_t"))
+        interval_seconds = _compact_number(grid.get("interval_s_median"))
+        interval_minutes = (
+            interval_seconds / 60 if interval_seconds is not None and interval_seconds >= 0
+            else None
+        )
+    else:
+        num_x = _int(grid.get("num_x"))
+        num_y = _int(grid.get("num_y"))
+        sites_per_well = num_x * num_y if num_x is not None and num_y is not None else None
+        timepoint_count = _int(grid.get("num_t"))
+        interval_minutes = _interval_minutes(grid)
+
     return PlateAcquisitionSummary(
-        project_name=_text(value.get("project_name")),
-        configuration_timestamp=_text(value.get("timestamp")),
+        project_name=text(value.get("project_name")),
+        configuration_timestamp=text(value.get("timestamp")),
         autofocus_enabled=(
             value.get("autofocus_enabled")
             if isinstance(value.get("autofocus_enabled"), bool)
             else None
         ),
-        plate_manufacturer=_text(plate_type.get("Manufacturer")),
-        plate_model=_text(plate_type.get("Model_name")),
-        plate_bottom_offset_mm=_float(plate_type.get("Offset_bottom_mm")),
-        sites_per_well=num_x * num_y if num_x is not None and num_y is not None else None,
-        site_spacing_x_mm=_float(grid.get("delta_x_mm")),
-        site_spacing_y_mm=_float(grid.get("delta_y_mm")),
-        timepoint_count=_int(grid.get("num_t")),
-        interval_minutes=_interval_minutes(grid),
+        plate_manufacturer=text(plate_type.get("Manufacturer")),
+        plate_model=text(plate_type.get("Model_name")),
+        plate_bottom_offset_mm=number(plate_type.get("Offset_bottom_mm")),
+        sites_per_well=sites_per_well,
+        site_spacing_x_mm=number(grid.get("delta_x_mm")),
+        site_spacing_y_mm=number(grid.get("delta_y_mm")),
+        site_center_to_corner_mm=_center_to_corner_mm(value) if opera else None,
+        timepoint_count=timepoint_count,
+        interval_minutes=interval_minutes,
         channels=channels,
     )
+
+
+def opera_acquisition(store: Path) -> PlateAcquisitionSummary | None:
+    config = opera_store_config(store)
+    if not config:
+        return None
+    summary = _acquisition_summary(config, opera=True)
+    return summary if summary.model_dump(exclude_defaults=True) else None
 
 
 def _well_metadata(row: dict[str, str]) -> WellMetadataSummary:

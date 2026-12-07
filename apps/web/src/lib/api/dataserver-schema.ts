@@ -898,6 +898,8 @@ export interface components {
             plate_model?: string | null;
             /** Project Name */
             project_name?: string | null;
+            /** @description X and Y distances in mm from the centre site to each corner of a five-site layout. */
+            site_center_to_corner_mm?: components["schemas"]["SiteCornerOffsetsSummary"] | null;
             /** Site Spacing X Mm */
             site_spacing_x_mm?: number | null;
             /** Site Spacing Y Mm */
@@ -1295,6 +1297,13 @@ export interface components {
             shape: number[];
             /** Shard Shape */
             shard_shape?: number[] | null;
+        };
+        /** SiteCornerOffsetsSummary */
+        SiteCornerOffsetsSummary: {
+            /** X Mm */
+            x_mm: number;
+            /** Y Mm */
+            y_mm: number;
         };
         /** SitePositionFixSummary */
         SitePositionFixSummary: {

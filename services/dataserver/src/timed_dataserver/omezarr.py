@@ -686,16 +686,18 @@ def _native_well_fields(store: Path, well_path: str) -> WellFieldsResponse:
     return WellFieldsResponse(well_path=well_path, fields=fields)
 
 
-def _opera_site_positions(store: Path) -> dict[int, tuple[float, float]]:
-    """Resolve Opera's well-relative stage grid into upward-positive coordinates."""
+def opera_store_config(store: Path) -> dict[str, Any]:
+    """Read the compact configuration for this physical Opera store."""
     config = _optional_store_json(store, "acquisition_config.json")
+    if config.get("source") == "opera" and config.get("plate_name") == store.stem:
+        return config
+    return {}
+
+
+def opera_stage_positions_mm(config: dict[str, Any]) -> dict[int, tuple[float, float]]:
+    """Validate the well-relative Opera site coordinates in millimetres."""
     frame = config.get("stage_xy_frame")
-    if (
-        config.get("source") != "opera"
-        or config.get("plate_name") != store.stem
-        or not isinstance(frame, str)
-        or not frame.startswith(_OPERA_STAGE_FRAME)
-    ):
+    if not isinstance(frame, str) or not frame.startswith(_OPERA_STAGE_FRAME):
         return {}
     grid = config.get("grid")
     fields = grid.get("fields") if isinstance(grid, dict) else None
@@ -716,7 +718,16 @@ def _opera_site_positions(store: Path) -> dict[int, tuple[float, float]]:
             for axis in (x, y)
         ):
             return {}
-        positions[site] = (x * 1000.0, -y * 1000.0)
+        positions[site] = (x, y)
+    return positions if len(set(positions.values())) == len(positions) else {}
+
+
+def _opera_site_positions(store: Path) -> dict[int, tuple[float, float]]:
+    """Convert the verified stage coordinates to the upward-positive site map."""
+    positions = {
+        site: (x * 1000.0, -y * 1000.0)
+        for site, (x, y) in opera_stage_positions_mm(opera_store_config(store)).items()
+    }
     return positions if len(set(positions.values())) == len(positions) else {}
 
 

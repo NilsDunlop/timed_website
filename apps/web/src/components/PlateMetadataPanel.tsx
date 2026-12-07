@@ -10,6 +10,7 @@ import {
   metadataLabels,
   METADATA_ONLY_LABEL,
   NO_MOA_CLASS_LABEL,
+  operaPlateLabel,
   shown,
   wellCellLine,
   type PlateMetadata,
@@ -29,6 +30,13 @@ const wellFactKeys = new Set([
   "seeding_density_cells_per_well", "target", "pathway", "mechanism_of_action",
   "target_compound_concentration_uM",
 ]);
+
+function cornerLayoutLabel(x: number, y: number): string {
+  const xMm = x.toLocaleString(undefined, { maximumFractionDigits: 6 });
+  const yMm = y.toLocaleString(undefined, { maximumFractionDigits: 6 });
+  const offset = x === y ? `${xMm} mm along each axis` : `${xMm} mm along X and ${yMm} mm along Y`;
+  return `Centre and four corners · ${offset} from centre to corner`;
+}
 
 export default function PlateMetadataPanel({
   metadata,
@@ -83,17 +91,28 @@ export default function PlateMetadataPanel({
     showTreatmentType || hasValue(well.moa) ||
     hasValue(well.target) || hasValue(well.pathway) || hasValue(well.mechanism_of_action) ||
     (!data && (well.details?.length ?? 0) > 0));
-  const hasSiteSpacing = acquisition?.site_spacing_x_mm != null &&
-    acquisition.site_spacing_y_mm != null;
-  const showAcquisition = acquisition && (!data || [
+  const operaAcquisition = opera || operaPlateLabel(plate?.plate_id ?? "") != null;
+  const omitAcquisitionRows = omitMissing || operaAcquisition;
+  const showAcquisitionValue = (value: unknown) => !omitAcquisitionRows || hasValue(value);
+  const siteSpacingX = acquisition?.site_spacing_x_mm;
+  const siteSpacingY = acquisition?.site_spacing_y_mm;
+  const cornerOffsets = acquisition?.site_center_to_corner_mm;
+  const interval = acquisition?.interval_minutes;
+  const intervalLabel = interval == null ? null : operaAcquisition
+    ? `${interval.toLocaleString(undefined, { maximumSignificantDigits: 3 })} min median interval`
+    : `${interval.toLocaleString()} min interval`;
+  const showAcquisition = acquisition && (!(data || operaAcquisition) || [
     acquisition.plate_manufacturer,
     acquisition.plate_model,
     acquisition.timepoint_count,
-    acquisition.interval_minutes,
+    interval,
     acquisition.sites_per_well,
+    siteSpacingX,
+    siteSpacingY,
+    cornerOffsets,
     acquisition.autofocus_enabled,
     acquisition.plate_bottom_offset_mm,
-  ].some(hasValue) || hasSiteSpacing || Boolean(acquisition.channels?.length));
+  ].some(hasValue) || Boolean(acquisition.channels?.length));
 
   return (
     <section
@@ -358,7 +377,7 @@ export default function PlateMetadataPanel({
         <details>
           <summary>Acquisition</summary>
           <dl className="status-grid metadata-details">
-            {(!omitMissing ||
+            {(!omitAcquisitionRows ||
               hasValue(acquisition.plate_manufacturer) ||
               hasValue(acquisition.plate_model)) && (
               <div>
@@ -370,52 +389,51 @@ export default function PlateMetadataPanel({
                 </dd>
               </div>
             )}
-            {(show(acquisition.timepoint_count) || (data && hasValue(acquisition.interval_minutes))) && (
+            {(showAcquisitionValue(acquisition.timepoint_count) || intervalLabel != null) && (
               <div>
                 <dt>Time course</dt>
                 <dd>
                   {acquisition.timepoint_count == null
-                    ? data ? `${acquisition.interval_minutes?.toLocaleString()} min interval` : "Not specified"
+                    ? intervalLabel ?? "Not specified"
                     : String(acquisition.timepoint_count) +
                       (acquisition.timepoint_count === 1
                         ? " timepoint"
                         : " timepoints") +
-                      (acquisition.interval_minutes == null
-                        ? ""
-                        : " \u00b7 " +
-                          acquisition.interval_minutes.toLocaleString() +
-                          " min interval")}
+                      (intervalLabel == null ? "" : " · " + intervalLabel)}
                 </dd>
               </div>
             )}
-            {show(acquisition.sites_per_well) && (
+            {showAcquisitionValue(acquisition.sites_per_well) && (
               <div>
                 <dt>Sites per well</dt>
                 <dd>{shown(acquisition.sites_per_well)}</dd>
               </div>
             )}
-            {(data ? hasSiteSpacing : !omitMissing ||
-              acquisition.site_spacing_x_mm != null ||
-              acquisition.site_spacing_y_mm != null) && (
+            {cornerOffsets && (
+              <div>
+                <dt>Site layout</dt>
+                <dd>{cornerLayoutLabel(cornerOffsets.x_mm, cornerOffsets.y_mm)}</dd>
+              </div>
+            )}
+            {(!omitAcquisitionRows || siteSpacingX != null || siteSpacingY != null) && (
               <div>
                 <dt>Site spacing</dt>
                 <dd>
-                  {acquisition.site_spacing_x_mm == null
-                    ? "Not specified"
-                    : acquisition.site_spacing_x_mm.toLocaleString() +
-                      " \u00d7 " +
-                      shown(acquisition.site_spacing_y_mm) +
-                      " mm"}
+                  {siteSpacingX != null && siteSpacingY != null
+                    ? `${siteSpacingX.toLocaleString()} × ${siteSpacingY.toLocaleString()} mm`
+                    : siteSpacingX != null ? `${siteSpacingX.toLocaleString()} mm along X`
+                    : siteSpacingY != null ? `${siteSpacingY.toLocaleString()} mm along Y`
+                    : "Not specified"}
                 </dd>
               </div>
             )}
-            {show(acquisition.autofocus_enabled) && (
+            {showAcquisitionValue(acquisition.autofocus_enabled) && (
               <div>
                 <dt>Autofocus</dt>
                 <dd>{shown(acquisition.autofocus_enabled)}</dd>
               </div>
             )}
-            {show(acquisition.plate_bottom_offset_mm) && (
+            {showAcquisitionValue(acquisition.plate_bottom_offset_mm) && (
               <div>
                 <dt>Bottom offset</dt>
                 <dd>
@@ -429,7 +447,7 @@ export default function PlateMetadataPanel({
 
           {acquisition.channels && acquisition.channels.length > 0 && (
             <div>
-              <h4>Enabled channels</h4>
+              <h4>{operaAcquisition ? "Recorded channels" : "Enabled channels"}</h4>
               <ul className="metadata-channel-list">
                 {acquisition.channels.map((channel) => (
                   <li key={channel.name}>{channel.name}</li>
